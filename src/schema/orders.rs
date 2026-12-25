@@ -22,14 +22,13 @@ use crate::protocol::errors::AcmeErrorDocument;
 const PEM_DOCUMENT_BEGIN: &str = "-----BEGIN";
 
 /// The response from an ACME server when listing all orders known to the server for this account.
+///
+/// A long list is split into pages. The URL of the next page is given by the
+/// `Link` header of the response, not by this object.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Orders {
     /// The list of orders.
     pub orders: Vec<Url>,
-
-    /// The next page of orders, if any.
-    #[serde(default)]
-    pub next: Option<Url>,
 }
 
 /// An ACME order.
@@ -283,7 +282,6 @@ mod tests {
         let response = crate::response!("order-list.http");
         let orders: Orders = serde_json::from_str(response.body()).unwrap();
         assert_eq!(orders.orders.len(), 3);
-        assert!(orders.next.is_none());
     }
 
     #[test]

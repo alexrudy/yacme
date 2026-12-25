@@ -3,6 +3,8 @@
 //! Each order is for a single certificate chain, but that certificate chain
 //! may cover multiple DNS identities.
 
+use std::collections::HashSet;
+
 use crate::protocol::{AcmeError, Request, Response, Url};
 use crate::schema;
 use crate::schema::{
@@ -15,7 +17,9 @@ use chrono::{DateTime, Utc};
 use jaws::crypto::signature::Keypair;
 use x509_cert::spki::DynSignatureAlgorithmIdentifier;
 
-use super::{account::Account, authorization::Authorization, client::Client};
+use super::{
+    account::Account, authorization::Authorization, client::Client, pagination::next_page,
+};
 
 const CONTENT_PEM_CHAIN: &str = "application/pem-certificate-chain";
 
@@ -363,10 +367,12 @@ where
     );
     let mut orders = Vec::new();
     let mut page = 0;
+    let mut seen = HashSet::new();
     loop {
         tracing::debug!("Fetching orders, page {page}");
-        let response = client.execute(request.clone()).await?;
-        let orders_page: schema::orders::Orders = response.into_inner();
+        let response: Response<schema::orders::Orders> = client.execute(request.clone()).await?;
+        let next = next_page(response.url(), response.headers());
+        let orders_page = response.into_inner();
 
         for order_url in orders_page.orders {
             let response: Response<OrderSchema> = client
@@ -382,7 +388,8 @@ where
             return Ok(orders);
         }
 
-        match orders_page.next {
+        // Stop if the provider links back to a page we have already read.
+        match next.filter(|url| seen.insert(url.clone())) {
             Some(next_url) => {
                 request = request.with_url(next_url);
             }
