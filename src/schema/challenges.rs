@@ -4,6 +4,7 @@
 //! of an authorization.
 
 use std::ops::Deref;
+use std::str::FromStr;
 
 use base64ct::Encoding as _;
 use chrono::{DateTime, Utc};
@@ -198,11 +199,32 @@ impl From<String> for KeyAuthorization {
     }
 }
 
+/// Deserialize a challenge token, which may only use the base64url alphabet.
+///
+/// Clients use the token in file names and URLs, so anything else is rejected
+/// (RFC 8555 section 8.3).
+fn deserialize_token<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let token = String::deserialize(deserializer)?;
+    let is_base64url = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+
+    if token.is_empty() || !token.bytes().all(is_base64url) {
+        return Err(serde::de::Error::custom(format!(
+            "challenge token is not base64url: {token:?}"
+        )));
+    }
+
+    Ok(token)
+}
+
 /// A challenge that requires the client to serve a file at a specific URL.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Http01Challenge {
     #[serde(flatten)]
     info: ChallengeInfo,
+    #[serde(deserialize_with = "deserialize_token")]
     token: String,
 }
 
@@ -215,11 +237,12 @@ impl Http01Challenge {
         &self.token
     }
 
-    /// THe URL where the challenge file should be served.
-    pub fn target_url(&self) -> Url {
-        format!(".well-known/acme-challenge/{}", self.token)
-            .parse()
-            .unwrap()
+    /// The URL at which the ACME provider will look for the challenge file on
+    /// `domain`.
+    ///
+    /// Serve the [key authorization](Http01Challenge::authorization) there.
+    pub fn target_url(&self, domain: &str) -> Result<Url, <reqwest::Url as FromStr>::Err> {
+        format!("http://{domain}/.well-known/acme-challenge/{}", self.token).parse()
     }
 
     /// The URL for this challenge object with the ACME provider.
@@ -270,6 +293,7 @@ impl Http01Challenge {
 pub struct Dns01Challenge {
     #[serde(flatten)]
     info: ChallengeInfo,
+    #[serde(deserialize_with = "deserialize_token")]
     token: String,
 }
 
@@ -312,5 +336,45 @@ impl ser::Serialize for ChallengeReadyRequest {
     {
         let map = serializer.serialize_map(Some(0))?;
         map.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn challenge(kind: &str, token: &str) -> Result<Challenge, serde_json::Error> {
+        serde_json::from_value(json!({
+            "type": kind,
+            "url": "https://example.com/acme/challenge",
+            "status": "pending",
+            "token": token,
+        }))
+    }
+
+    #[test]
+    fn http01_target_url() {
+        let challenge = challenge("http-01", "a-Z_9").unwrap();
+        let url = challenge
+            .http01()
+            .unwrap()
+            .target_url("example.org")
+            .unwrap();
+
+        assert_eq!(
+            url.as_str(),
+            "http://example.org/.well-known/acme-challenge/a-Z_9"
+        );
+    }
+
+    #[test]
+    fn token_must_be_base64url() {
+        for kind in ["http-01", "dns-01"] {
+            for token in ["", "../secret", "a/b", "a=", "a b"] {
+                assert!(challenge(kind, token).is_err(), "{kind} {token:?}");
+            }
+        }
     }
 }
