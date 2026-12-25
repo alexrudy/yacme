@@ -127,18 +127,22 @@ pub enum OrderStatus {
 ///
 /// The associated account is specified by the key used to sign the JWT request.
 #[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct NewOrderRequest {
     /// A list of identifiers to include in the order.
     pub identifiers: Vec<Identifier>,
 
     #[cfg(feature = "acme-profiles")]
     /// Name of the certificate profile to use.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
 
     /// Sets a time before which the issued certificate will not be valid.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub not_before: Option<DateTime<Utc>>,
 
     /// Sets a time after which the issued certificate will not be valid.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub not_after: Option<DateTime<Utc>>,
 }
 
@@ -280,6 +284,26 @@ mod tests {
         let orders: Orders = serde_json::from_str(response.body()).unwrap();
         assert_eq!(orders.orders.len(), 3);
         assert!(orders.next.is_none());
+    }
+
+    #[test]
+    fn new_order_request() {
+        let when = "2026-01-02T03:04:05Z".parse().unwrap();
+        let request = NewOrderRequest {
+            identifiers: vec![Identifier::dns("example.com".into())],
+            not_before: Some(when),
+            not_after: Some(when),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::json!({
+                "identifiers": [{"type": "dns", "value": "example.com"}],
+                "notBefore": "2026-01-02T03:04:05Z",
+                "notAfter": "2026-01-02T03:04:05Z",
+            })
+        );
     }
 
     #[test]
