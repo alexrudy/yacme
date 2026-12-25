@@ -5,7 +5,6 @@
 
 use crate::protocol::{AcmeError, Request, Response, Url};
 use crate::schema;
-use crate::schema::authorizations::AuthorizationStatus;
 use crate::schema::challenges::ChallengeStatus;
 use crate::schema::{
     Identifier,
@@ -226,6 +225,10 @@ impl<'a, 'c: 'a, K> Challenge<'a, 'c, K> {
     }
 
     /// Wait for this specific challenge to get finalized.
+    ///
+    /// Returns once the challenge or its authorization is valid. It is an error
+    /// for the challenge to be invalid, or for the authorization to finish in
+    /// any other state.
     pub async fn finalize(&mut self) -> Result<(), AcmeError>
     where
         K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
@@ -235,9 +238,7 @@ impl<'a, 'c: 'a, K> Challenge<'a, 'c, K> {
         let name = self
             .data()
             .name()
-            .ok_or_else(|| AcmeError::UnknownChallenge("Unknown".into()))?
-            .to_owned();
-        let kind = self.data().kind();
+            .ok_or_else(|| AcmeError::UnknownChallenge("Unknown".into()))?;
 
         loop {
             tracing::trace!("Fetching authorization to check status");
@@ -253,44 +254,118 @@ impl<'a, 'c: 'a, K> Challenge<'a, 'c, K> {
                 .retry_after()
                 .unwrap_or_else(|| std::time::Duration::from_secs(1));
 
-            // self.auth.data = info.into_inner();
-            let chall = self
-                .auth
-                .challenge(&kind)
-                .ok_or_else(|| AcmeError::MissingData("challenge"))?
-                .data;
             let auth = info.into_inner();
+            self.data = auth
+                .challenges
+                .into_iter()
+                .find(|chall| chall.url().as_ref() == Some(&self.url))
+                .ok_or_else(|| AcmeError::MissingData("challenge"))?;
+
             tracing::trace!("Checking challenge {name}");
-            match chall.status() {
+            match self.data.status() {
                 Some(ChallengeStatus::Invalid) => {
-                    tracing::warn!(status=?chall.status(), "Challenge {name} is invalid");
-                    if let Some(error) = chall.error() {
-                        return Err(AcmeError::from(error.clone()));
-                    }
-                    return Err(AcmeError::NotReady("challenge"));
+                    tracing::warn!("Challenge {name} is invalid");
+                    return Err(match self.data.error() {
+                        Some(error) => AcmeError::from(error.clone()),
+                        None => AcmeError::NotReady("challenge"),
+                    });
                 }
                 Some(ChallengeStatus::Valid) => {
                     tracing::debug!("Completed challenge {name}");
-                    break;
-                }
-                None => {
-                    tracing::warn!("Unable to get status for challenge {name}");
+                    return Ok(());
                 }
                 _ => {}
             }
 
-            if matches!(auth.status, AuthorizationStatus::Valid) {
-                tracing::warn!(status=?auth.status, "Authorization is finished.\nThe challenge is not marked as complete\nMaybe this challenge is orphaned, or the authorization has expired. Either way, not waiting any longer");
-                break;
-            } else if auth.status.is_finished() {
-                tracing::warn!(status=?auth.status, "Authorization is finished.\n Maybe this challenge is orphaned, or the authorization has expired. Either way, not waiting any longer");
-                break;
+            if auth.status.is_valid() {
+                tracing::warn!(
+                    "Authorization is valid, but challenge {name} is not. Not waiting any longer"
+                );
+                return Ok(());
+            }
+            if auth.status.is_finished() {
+                return Err(AcmeError::AuthorizationError(format!("{:?}", auth.status)));
             }
 
-            tracing::trace!(auth_status=?auth.status, challenge_status=?chall.status(), delay=?delay, "Authorization is not finished");
+            tracing::trace!(auth_status=?auth.status, challenge_status=?self.data.status(), delay=?delay, "Authorization is not finished");
             tokio::time::sleep(delay).await;
         }
+    }
+}
 
-        Ok(())
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_server;
+
+    /// Run [`Challenge::finalize`] for a challenge which is pending when first
+    /// read, and has the given statuses when polled.
+    async fn finalize(
+        challenge: &'static str,
+        authorization: &'static str,
+    ) -> Result<(), AcmeError> {
+        let fetches = std::sync::atomic::AtomicUsize::new(0);
+        let base = test_server::serve(move |base, request| {
+            let location = |path: &str| vec![("Location", format!("{base}{path}"))];
+            let order = json!({
+                "status": "pending",
+                "identifiers": [{"type": "dns", "value": "example.com"}],
+                "authorizations": [format!("{base}/authz")],
+                "finalize": format!("{base}/finalize"),
+            });
+
+            match request.path.as_str() {
+                "/new-account" => (location("/account"), json!({"status": "valid"}).to_string()),
+                "/new-order" => (location("/order"), order.to_string()),
+                "/authz" => {
+                    let first = fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                    let (challenge, authorization) = if first {
+                        ("pending", "pending")
+                    } else {
+                        (challenge, authorization)
+                    };
+                    let body = json!({
+                        "identifier": {"type": "dns", "value": "example.com"},
+                        "status": authorization,
+                        "challenges": [{
+                            "type": "http-01",
+                            "url": format!("{base}/challenge"),
+                            "status": challenge,
+                            "token": "token",
+                        }],
+                    });
+                    (vec![], body.to_string())
+                }
+                _ => (vec![], String::new()),
+            }
+        })
+        .await;
+
+        let provider = test_server::provider(&base).await;
+        let account = provider.account(crate::key!("ec-p255")).create().await?;
+        let order = account.order().dns("example.com").create().await?;
+        let authorizations = order.authorizations().await?;
+        let mut challenge = authorizations[0].challenge(&ChallengeKind::Http01).unwrap();
+
+        challenge.finalize().await
+    }
+
+    #[tokio::test]
+    async fn finalize_succeeds_for_valid_challenge() {
+        finalize("valid", "pending").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn finalize_fails_for_invalid_challenge() {
+        let error = finalize("invalid", "invalid").await.unwrap_err();
+        assert!(matches!(error, AcmeError::NotReady("challenge")), "{error}");
+    }
+
+    #[tokio::test]
+    async fn finalize_fails_for_invalid_authorization() {
+        let error = finalize("pending", "invalid").await.unwrap_err();
+        assert!(matches!(error, AcmeError::AuthorizationError(_)), "{error}");
     }
 }
