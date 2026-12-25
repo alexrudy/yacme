@@ -27,6 +27,7 @@ pub mod authorization;
 // pub(crate) mod cache;
 mod client;
 pub mod order;
+mod pagination;
 
 pub use self::account::Account;
 pub use self::authorization::Authorization;
