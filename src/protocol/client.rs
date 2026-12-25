@@ -310,7 +310,7 @@ impl AcmeClient {
         for retry in 0..=self.configuration.nonce_retries {
             let signed = request.sign(nonce)?;
             let response = self.inner.execute(signed.into_inner()).await?;
-            self.record_nonce(response.headers())?;
+            self.record_nonce(response.headers());
             if response.status().is_success() {
                 return Ok(response);
             }
@@ -371,18 +371,23 @@ async fn process_error_response(response: reqwest::Response) -> AcmeError {
 
 pub(crate) fn extract_nonce(headers: &HeaderMap) -> Result<Nonce, AcmeError> {
     let value = headers.get(NONCE_HEADER).ok_or(AcmeError::MissingNonce)?;
-    Ok(Nonce::from(
-        value
-            .to_str()
-            .map_err(|_| AcmeError::InvalidNonce(Some(value.clone())))?
-            .to_owned(),
-    ))
+    let is_base64url = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+
+    value
+        .to_str()
+        .ok()
+        .filter(|nonce| !nonce.is_empty() && nonce.bytes().all(is_base64url))
+        .map(|nonce| Nonce::from(nonce.to_owned()))
+        .ok_or_else(|| AcmeError::InvalidNonce(Some(value.clone())))
 }
 
 impl AcmeClient {
-    fn record_nonce(&mut self, headers: &HeaderMap) -> Result<(), AcmeError> {
-        self.nonce = Some(extract_nonce(headers)?);
-        Ok(())
+    /// Keep the nonce from a response for the next request.
+    ///
+    /// A missing or invalid nonce is ignored, and a new one is fetched when it
+    /// is needed.
+    fn record_nonce(&mut self, headers: &HeaderMap) {
+        self.nonce = extract_nonce(headers).ok();
     }
 
     async fn get_nonce(&mut self) -> Result<Nonce, AcmeError> {
@@ -463,5 +468,44 @@ mod tests {
         let response = crate::response!("new-nonce.http");
         let nonce = extract_nonce(response.headers()).unwrap();
         assert_eq!(nonce.as_ref(), "oFvnlFP1wIhRlYS2jTaXbA");
+    }
+
+    #[test]
+    fn invalid_nonce_is_rejected() {
+        for value in ["", "a b", "a=", "a/b"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(NONCE_HEADER, value.parse().unwrap());
+
+            let error = extract_nonce(&headers).unwrap_err();
+            assert!(matches!(error, AcmeError::InvalidNonce(_)), "{value:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn error_without_nonce_reports_the_problem() {
+        let base = crate::test_server::serve(|_, request| {
+            if request.method == "HEAD" {
+                return (vec![], String::new());
+            }
+            (
+                vec![("Status", "403 Forbidden".to_owned())],
+                r#"{"type":"urn:ietf:params:acme:error:unauthorized","detail":"no"}"#.to_owned(),
+            )
+        })
+        .await;
+
+        let mut client = AcmeClient::default();
+        client.set_new_nonce_url(format!("{base}/new-nonce").parse().unwrap());
+        let url = format!("{base}/account").parse().unwrap();
+
+        let error = client
+            .get_as_post::<_, _, serde_json::Value>(url, crate::key!("ec-p255"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, AcmeError::Acme(doc) if doc.message() == "no"),
+            "{error}"
+        );
     }
 }
