@@ -81,7 +81,8 @@ impl ClientBuilder {
         self
     }
 
-    /// Set the number of retries to use when a bad nonce is encountered.
+    /// Set the number of times to retry a request when a bad nonce is
+    /// encountered. With `0`, the request is sent once. The default is 3.
     pub fn bad_nonce_retries(mut self, retries: usize) -> Self {
         self.configuration.nonce_retries = retries;
         self
@@ -303,7 +304,7 @@ impl AcmeClient {
         K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
     {
         let mut nonce = self.get_nonce().await?;
-        for retry in 0..self.configuration.nonce_retries {
+        for retry in 0..=self.configuration.nonce_retries {
             let signed = request.sign(nonce)?;
             let response = self.inner.execute(signed.into_inner()).await?;
             self.record_nonce(response.headers())?;
@@ -410,6 +411,49 @@ impl AcmeClient {
 mod tests {
 
     use super::*;
+
+    #[tokio::test]
+    async fn bad_nonce_retries_are_in_addition_to_the_first_attempt() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for retries in [0, 2] {
+            let posts = Arc::new(AtomicUsize::new(0));
+            let count = posts.clone();
+            let base = crate::test_server::serve(move |_, request| {
+                if request.method == "HEAD" {
+                    return (vec![], String::new());
+                }
+                count.fetch_add(1, Ordering::SeqCst);
+                (
+                    vec![
+                        ("Status", "400 Bad Request".to_owned()),
+                        ("Replay-Nonce", "nonce".to_owned()),
+                    ],
+                    r#"{"type":"urn:ietf:params:acme:error:badNonce","detail":"no"}"#.to_owned(),
+                )
+            })
+            .await;
+
+            let mut client = AcmeClient::builder()
+                .bad_nonce_retries(retries)
+                .with_nonce_url(format!("{base}/new-nonce").parse().unwrap())
+                .build()
+                .unwrap();
+            let url = format!("{base}/account").parse().unwrap();
+
+            let error = client
+                .get_as_post::<_, _, serde_json::Value>(url, crate::key!("ec-p255"))
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, AcmeError::NonceRetriesExhausted(n) if n == retries),
+                "{error}"
+            );
+            assert_eq!(posts.load(Ordering::SeqCst), retries + 1);
+        }
+    }
 
     #[test]
     fn extract_nonce_from_header() {

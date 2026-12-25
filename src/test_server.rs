@@ -20,8 +20,11 @@ pub(crate) struct Received {
     pub(crate) body: Vec<u8>,
 }
 
-/// Start a server which answers every request with `200 OK`, a fresh nonce,
-/// and the headers and body chosen by `handler`.
+/// Start a server which answers every request with the headers and body chosen
+/// by `handler`.
+///
+/// Responses are `200 OK` with a fresh nonce, unless `handler` includes a
+/// `Status` header. Those responses only have the headers it chose.
 ///
 /// `handler` is given the base URL of the server, which is also returned.
 pub(crate) async fn serve<F>(handler: F) -> String
@@ -39,11 +42,16 @@ where
             let request = read_request(&mut stream).await;
             let (headers, body) = handler(&server, request);
 
+            let status = headers.iter().find(|(name, _)| *name == "Status");
             let mut response = format!(
-                "HTTP/1.1 200 OK\r\nConnection: close\r\nReplay-Nonce: nonce\r\nContent-Length: {}\r\n",
+                "HTTP/1.1 {}\r\nConnection: close\r\nContent-Length: {}\r\n",
+                status.map_or("200 OK", |(_, status)| status),
                 body.len()
             );
-            for (name, value) in headers {
+            if status.is_none() {
+                response.push_str("Replay-Nonce: nonce\r\n");
+            }
+            for (name, value) in headers.iter().filter(|(name, _)| *name != "Status") {
                 response.push_str(&format!("{name}: {value}\r\n"));
             }
             response.push_str("\r\n");
