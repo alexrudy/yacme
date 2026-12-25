@@ -189,6 +189,9 @@ impl AcmeClient {
         R: Decode,
     {
         let response = self.inner.get(url.as_str()).send().await?;
+        if !response.status().is_success() {
+            return Err(process_error_response(response).await);
+        }
         Response::from_decoded_response(response).await
     }
 
