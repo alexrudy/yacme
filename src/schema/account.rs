@@ -106,7 +106,7 @@ pub mod external {
         where
             S: serde::Serializer,
         {
-            serializer.serialize_str(&self.0.rendered().map_err(serde::ser::Error::custom)?)
+            self.0.serialize(serializer)
         }
     }
 
@@ -197,6 +197,16 @@ pub mod external {
                     .unwrap();
 
             assert_eq!(serialized, expected);
+
+            // The token is embedded in the account request as an object.
+            let request = crate::schema::account::CreateAccount {
+                external_account_binding: Some(token),
+                ..Default::default()
+            };
+            assert_eq!(
+                serde_json::to_value(&request).unwrap()["externalAccountBinding"],
+                expected
+            );
         }
     }
 }
