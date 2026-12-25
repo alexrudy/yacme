@@ -10,7 +10,8 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
-use p256::elliptic_curve::Generate;
+use jaws::crypto::p256::elliptic_curve::Generate;
+use jaws::crypto::{ecdsa, p256, rsa, sha2};
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use tokio::time::timeout;

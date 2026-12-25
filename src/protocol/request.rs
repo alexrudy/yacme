@@ -243,8 +243,9 @@ impl<K> From<(Arc<K>, AccountKeyIdentifier)> for Key<K> {
 ///
 /// ```
 /// # use std::sync::Arc;
-/// # use ecdsa::SigningKey;
-/// # use pkcs8::DecodePrivateKey as _;
+/// # use jaws::crypto::ecdsa::SigningKey;
+/// # use jaws::crypto::p256;
+/// # use jaws::crypto::pkcs8::DecodePrivateKey as _;
 /// # use yacme::protocol::{Url, Request};
 /// # use jaws::JWTFormat as _;
 ///

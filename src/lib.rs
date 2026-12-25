@@ -22,9 +22,12 @@ pub(crate) mod test {
     use std::sync::Arc;
 
     use base64ct::LineEnding;
-    use pkcs8::{DecodePrivateKey, EncodePrivateKey};
+    use jaws::crypto::{
+        ecdsa, p256,
+        pkcs8::{DecodePrivateKey, EncodePrivateKey},
+    };
 
-    pub fn key(private: &str) -> Arc<ecdsa::SigningKey<p256::NistP256>> {
+    pub fn key(private: &str) -> Arc<jaws::crypto::ecdsa::SigningKey<p256::NistP256>> {
         let key = ecdsa::SigningKey::from_pkcs8_pem(private).unwrap();
 
         Arc::new(key)

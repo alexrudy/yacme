@@ -10,7 +10,7 @@ use crate::schema::{
     account::{Contacts, CreateAccount, ExternalAccountBindingRequest},
     directory::Directory,
 };
-use signature::Keypair;
+use jaws::crypto::signature::Keypair;
 
 use super::{
     Provider,

@@ -12,7 +12,7 @@ use crate::schema::{
     orders::{Order as OrderSchema, OrderStatus},
 };
 use chrono::{DateTime, Utc};
-use signature::Keypair;
+use jaws::crypto::signature::Keypair;
 use x509_cert::spki::DynSignatureAlgorithmIdentifier;
 
 use super::{account::Account, authorization::Authorization, client::Client};
@@ -125,7 +125,7 @@ impl<'a, K> Order<'a, K> {
     pub async fn finalize<K2, S>(&mut self, key: &K2) -> Result<(), AcmeError>
     where
         K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
-        K2: signature::Signer<S> + Keypair + DynSignatureAlgorithmIdentifier,
+        K2: jaws::crypto::signature::Signer<S> + Keypair + DynSignatureAlgorithmIdentifier,
         K2::VerifyingKey:
             x509_cert::spki::EncodePublicKey + crate::cert::DynSubjectPublicKeyInfoOwned,
         S: x509_cert::spki::SignatureBitStringEncoding,
@@ -224,7 +224,7 @@ impl<'a, K> Order<'a, K> {
     ) -> Result<CertificateChain, AcmeError>
     where
         K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
-        K2: signature::Signer<S> + Keypair + DynSignatureAlgorithmIdentifier,
+        K2: jaws::crypto::signature::Signer<S> + Keypair + DynSignatureAlgorithmIdentifier,
         K2::VerifyingKey:
             x509_cert::spki::EncodePublicKey + crate::cert::DynSubjectPublicKeyInfoOwned,
         S: x509_cert::spki::SignatureBitStringEncoding,

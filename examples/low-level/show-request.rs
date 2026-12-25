@@ -3,7 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jaws::JWTFormat;
-use pkcs8::DecodePrivateKey;
+use jaws::crypto::pkcs8::DecodePrivateKey;
+use jaws::crypto::{ecdsa, p256};
 use reqwest::Certificate;
 use reqwest::Url;
 use yacme::protocol::{AcmeClient, Request};
