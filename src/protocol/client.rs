@@ -147,12 +147,26 @@ impl Default for AcmeClientConfiguration {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AcmeClient {
     pub(super) inner: reqwest::Client,
     nonce: Option<Nonce>,
     new_nonce: Option<Url>,
     configuration: AcmeClientConfiguration,
+}
+
+impl Default for AcmeClient {
+    /// A client with the default configuration and no `newNonce` URL.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the underlying [`reqwest::Client`] can't be built, like
+    /// [`reqwest::Client::new`].
+    fn default() -> Self {
+        ClientBuilder::new()
+            .build()
+            .expect("building the default HTTP client")
+    }
 }
 
 impl AcmeClient {

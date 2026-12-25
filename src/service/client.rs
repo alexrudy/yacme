@@ -5,12 +5,12 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::protocol::{AcmeError, Request, Response, Url, response::Decode};
+use crate::protocol::{AcmeError, Request, Response, response::Decode};
 
 #[cfg(feature = "trace-requests")]
 use crate::protocol::request::Encode;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Client {
     inner: Arc<Mutex<crate::protocol::AcmeClient>>,
 }
@@ -48,13 +48,5 @@ impl Client {
     {
         let mut client = self.inner.lock().await;
         client.execute(request).await
-    }
-
-    pub(crate) async fn get<R>(&self, url: Url) -> Result<Response<R>, AcmeError>
-    where
-        R: Decode,
-    {
-        let mut client = self.inner.lock().await;
-        client.get(url).await
     }
 }

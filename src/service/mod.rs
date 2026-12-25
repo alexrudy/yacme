@@ -14,12 +14,12 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::protocol::{AcmeError, Result, Url};
+use crate::protocol::{AcmeError, Url};
 use crate::schema::directory::Directory;
 
 pub mod account;
@@ -44,25 +44,19 @@ pub struct Provider {
     name: Option<String>,
     url: Url,
     directory: Directory,
+    /// Not stored. A deserialized provider creates a default client when it
+    /// first needs one.
     #[serde(skip, default)]
-    client: Client,
+    client: OnceLock<Client>,
 }
 
 impl Provider {
     /// Create a new Provider from a directory URL.
     ///
     /// The URL will be fetched, and a default client configuration
-    /// will be used.
-    pub async fn from_url(&self, url: Url) -> Result<Self> {
-        let client = Client::default();
-        let directory: Directory = client.get(url.clone()).await?.into_inner();
-
-        Ok(Provider {
-            name: None,
-            url,
-            directory,
-            client,
-        })
+    /// will be used. Use [`Provider::build`] to configure the client.
+    pub async fn from_url(url: Url) -> ::std::result::Result<Self, BuilderError> {
+        Self::build().directory_url(url).build().await
     }
 
     /// The name of this ACME Service provider, if specified
@@ -92,7 +86,11 @@ impl Provider {
 
     #[inline]
     pub(crate) fn client(&self) -> &self::client::Client {
-        &self.client
+        self.client.get_or_init(|| {
+            let mut client = crate::protocol::AcmeClient::default();
+            client.set_new_nonce_url(self.directory.new_nonce.clone());
+            Client::new(client)
+        })
     }
 
     /// Get a builder for a new provider.
@@ -198,7 +196,7 @@ impl ProviderBuilder {
             name: self.name,
             url,
             directory,
-            client: Client::new(client),
+            client: OnceLock::from(Client::new(client)),
         })
     }
 }
@@ -212,4 +210,81 @@ pub mod provider {
 
     /// The ACME directory URL for Let's Encrypt.
     pub const LETSENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_server;
+
+    /// Serve a directory and accounts, recording the head of each request.
+    async fn server() -> (String, Arc<Mutex<Vec<String>>>) {
+        let heads = Arc::new(Mutex::new(Vec::new()));
+        let seen = heads.clone();
+        let base = test_server::serve(move |base, request| {
+            seen.lock().unwrap().push(request.head);
+
+            let url = |path: &str| format!("{base}{path}");
+            let body = if request.path == "/directory" {
+                json!({
+                    "newNonce": url("/new-nonce"),
+                    "newAccount": url("/new-account"),
+                    "newOrder": url("/new-order"),
+                    "revokeCert": url("/revoke-cert"),
+                    "keyChange": url("/key-change"),
+                })
+            } else {
+                json!({"status": "valid"})
+            };
+
+            (vec![("Location", url("/account"))], body.to_string())
+        })
+        .await;
+
+        (base, heads)
+    }
+
+    fn assert_user_agent(heads: &Mutex<Vec<String>>) {
+        let expected = format!("user-agent: {}", crate::YACME_USER_AGENT);
+        for head in heads.lock().unwrap().iter() {
+            assert!(head.contains(&expected), "{head}");
+        }
+    }
+
+    #[tokio::test]
+    async fn from_url_and_deserialized_providers_can_sign_requests() {
+        let (base, heads) = server().await;
+        let url: Url = format!("{base}/directory").parse().unwrap();
+
+        let provider = Provider::from_url(url).await.unwrap();
+        let stored = serde_json::to_string(&provider).unwrap();
+        let restored: Provider = serde_json::from_str(&stored).unwrap();
+
+        for provider in [provider, restored] {
+            provider
+                .account(crate::key!("ec-p255"))
+                .create()
+                .await
+                .unwrap();
+        }
+
+        assert_user_agent(&heads);
+    }
+
+    #[tokio::test]
+    async fn default_client_sends_user_agent() {
+        let (base, heads) = server().await;
+
+        crate::protocol::AcmeClient::default()
+            .get::<serde_json::Value>(format!("{base}/directory").parse().unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(heads.lock().unwrap().len(), 1);
+        assert_user_agent(&heads);
+    }
 }
