@@ -256,12 +256,6 @@ impl<'a, K> UpdateAccount<'a, K> {
             .execute(Request::post(request, url, key))
             .await?;
 
-        let account_url = account
-            .location()
-            .ok_or_else(|| AcmeError::MissingData("account id URL"))?;
-
-        assert_eq!(account_url, self.account.url);
-
         self.account.data = account.into_inner();
         Ok(())
     }
@@ -274,6 +268,7 @@ mod tests {
     use base64ct::{Base64UrlUnpadded, Encoding};
     use serde_json::{Value, json};
 
+    use crate::schema::account::AccountStatus;
     use crate::test_server;
 
     #[tokio::test]
@@ -306,5 +301,33 @@ mod tests {
         let header = header.lock().unwrap();
         assert_eq!(header["kid"], format!("{base}/account"));
         assert_eq!(header.get("jwk"), None);
+    }
+
+    #[tokio::test]
+    async fn update_does_not_need_a_location_header() {
+        let base = test_server::serve(|base, request| {
+            let headers = if request.path == "/new-account" {
+                vec![("Location", format!("{base}/account"))]
+            } else {
+                vec![]
+            };
+            let status = if request.path == "/account" {
+                "deactivated"
+            } else {
+                "valid"
+            };
+            (headers, json!({ "status": status }).to_string())
+        })
+        .await;
+
+        let provider = test_server::provider(&base).await;
+        let mut account = provider
+            .account(crate::key!("ec-p255"))
+            .create()
+            .await
+            .unwrap();
+        account.update().update().await.unwrap();
+
+        assert_eq!(account.data().status, AccountStatus::Deactivated);
     }
 }
