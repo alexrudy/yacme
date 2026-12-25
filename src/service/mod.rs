@@ -276,6 +276,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn from_url_reports_an_error_status() {
+        let base = test_server::serve(|_, _| {
+            (
+                vec![("Status", "503 Service Unavailable".to_owned())],
+                r#"{"type":"urn:ietf:params:acme:error:serverInternal","detail":"down"}"#
+                    .to_owned(),
+            )
+        })
+        .await;
+
+        let url = format!("{base}/directory").parse().unwrap();
+        let error = Provider::from_url(url).await.unwrap_err();
+
+        assert!(
+            matches!(&error, BuilderError::Directory(AcmeError::Acme(doc)) if doc.message() == "down"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
     async fn default_client_sends_user_agent() {
         let (base, heads) = server().await;
 
