@@ -149,24 +149,11 @@ impl<'a, K> Order<'a, K> {
         Ok(())
     }
 
+    /// Wait for a finalized order to become valid.
     async fn poll_for_order_ready(&mut self) -> Result<(), AcmeError>
     where
         K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
     {
-        self.refresh().await?;
-        match self.status() {
-            OrderStatus::Valid | OrderStatus::Invalid => {
-                tracing::debug!(status=?self.status(), "Order was already finished");
-                return Ok(());
-            }
-            OrderStatus::Ready | OrderStatus::Pending => {
-                return Err(AcmeError::NotReady("Order is not finalized"));
-            }
-            OrderStatus::Processing => {
-                tracing::trace!(status=?self.status(), "Polling for readiness");
-            }
-        }
-
         loop {
             tracing::trace!("Fetching order info to check status");
             let info: Response<OrderSchema> = self
@@ -182,16 +169,23 @@ impl<'a, K> Order<'a, K> {
                 .unwrap_or_else(|| std::time::Duration::from_secs(1));
 
             self.data = info.into_inner();
-            if matches!(self.status(), OrderStatus::Valid | OrderStatus::Invalid) {
-                tracing::debug!(status=?self.status(), "Order is finished");
-                break;
+            match self.status() {
+                OrderStatus::Valid => return Ok(()),
+                OrderStatus::Invalid => {
+                    return Err(match self.data.error() {
+                        Some(error) => AcmeError::from(error.clone()),
+                        None => AcmeError::NotReady("certificate"),
+                    });
+                }
+                OrderStatus::Ready | OrderStatus::Pending => {
+                    return Err(AcmeError::NotReady("Order is not finalized"));
+                }
+                OrderStatus::Processing => {
+                    tracing::trace!(delay=?delay, "Order is not finished");
+                    tokio::time::sleep(delay).await;
+                }
             }
-
-            tracing::trace!(status=?self.status(), delay=?delay, "Order is not finished");
-            tokio::time::sleep(delay).await;
         }
-
-        Ok(())
     }
 
     /// Download the certificate for this order.
@@ -222,6 +216,9 @@ impl<'a, K> Order<'a, K> {
     /// This submits the certificate signing request, and then waits for the ACME
     /// provider to indicate that the certifiacte is done processing before returning
     /// the certificate chain.
+    ///
+    /// If the order becomes invalid, the error reported by the provider is
+    /// returned.
     pub async fn finalize_and_download<K2, S>(
         &mut self,
         key: &K2,
@@ -396,5 +393,91 @@ where
             None => return Ok(orders),
         }
         page += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use jaws::crypto::p256::elliptic_curve::Generate;
+    use jaws::crypto::{ecdsa, p256};
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_server;
+
+    /// Finalize an order which is `processing`, and then has the status
+    /// `outcome`.
+    async fn finalize_and_download(outcome: &'static str) -> AcmeError {
+        let fetches = AtomicUsize::new(0);
+        let base = test_server::serve(move |base, request| {
+            let order = |status: &str| {
+                json!({
+                    "status": status,
+                    "identifiers": [{"type": "dns", "value": "example.com"}],
+                    "authorizations": [],
+                    "finalize": format!("{base}/finalize"),
+                    "error": (status == "invalid").then(|| json!({
+                        "type": "urn:ietf:params:acme:error:caa",
+                        "detail": "CAA forbids issuance",
+                    })),
+                })
+                .to_string()
+            };
+            let location = |path: &str| ("Location", format!("{base}{path}"));
+            let mut headers = vec![("Retry-After", "0".to_owned())];
+
+            let body = match request.path.as_str() {
+                "/new-account" => {
+                    headers.push(location("/account"));
+                    json!({"status": "valid"}).to_string()
+                }
+                "/new-order" => {
+                    headers.push(location("/order"));
+                    order("ready")
+                }
+                "/finalize" => order("processing"),
+                "/order" if fetches.fetch_add(1, Ordering::SeqCst) == 0 => order("processing"),
+                "/order" => order(outcome),
+                _ => String::new(),
+            };
+            (headers, body)
+        })
+        .await;
+
+        let provider = test_server::provider(&base).await;
+        let account = provider
+            .account(crate::key!("ec-p255"))
+            .create()
+            .await
+            .unwrap();
+        let mut order = account.order().dns("example.com").create().await.unwrap();
+        let key = ecdsa::SigningKey::<p256::NistP256>::generate();
+
+        let download =
+            order.finalize_and_download::<_, ecdsa::der::Signature<p256::NistP256>>(&key);
+        tokio::time::timeout(std::time::Duration::from_secs(5), download)
+            .await
+            .expect("polling should stop")
+            .err()
+            .expect("order should fail")
+    }
+
+    #[tokio::test]
+    async fn invalid_order_returns_its_error() {
+        let error = finalize_and_download("invalid").await;
+        assert!(
+            matches!(&error, AcmeError::Acme(doc) if doc.message() == "CAA forbids issuance"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn polling_stops_if_order_is_no_longer_processing() {
+        for outcome in ["ready", "pending"] {
+            let error = finalize_and_download(outcome).await;
+            assert!(matches!(error, AcmeError::NotReady(_)), "{error}");
+        }
     }
 }
