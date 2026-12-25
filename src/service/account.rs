@@ -247,7 +247,7 @@ impl<'a, K> UpdateAccount<'a, K> {
         K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
     {
         let url = self.account.url().clone();
-        let key = self.account.key.clone();
+        let key = self.account.request_key();
         let request = crate::schema::account::UpdateAccount::new(self.contact);
 
         let account: Response<crate::schema::Account> = self
@@ -264,5 +264,47 @@ impl<'a, K> UpdateAccount<'a, K> {
 
         self.account.data = account.into_inner();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    use serde_json::{Value, json};
+
+    use crate::test_server;
+
+    #[tokio::test]
+    async fn update_identifies_the_account_by_url() {
+        let header = Arc::new(Mutex::new(Value::Null));
+        let seen = header.clone();
+        let base = test_server::serve(move |base, request| {
+            if request.path == "/account" {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                let protected = body["protected"].as_str().unwrap();
+                let protected = Base64UrlUnpadded::decode_vec(protected).unwrap();
+                *seen.lock().unwrap() = serde_json::from_slice(&protected).unwrap();
+            }
+
+            (
+                vec![("Location", format!("{base}/account"))],
+                json!({"status": "valid"}).to_string(),
+            )
+        })
+        .await;
+
+        let provider = test_server::provider(&base).await;
+        let mut account = provider
+            .account(crate::key!("ec-p255"))
+            .create()
+            .await
+            .unwrap();
+        account.update().update().await.unwrap();
+
+        let header = header.lock().unwrap();
+        assert_eq!(header["kid"], format!("{base}/account"));
+        assert_eq!(header.get("jwk"), None);
     }
 }
