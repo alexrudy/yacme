@@ -9,8 +9,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use p256::elliptic_curve::Generate;
-use pkcs8::DecodePrivateKey;
+use jaws::crypto::p256::elliptic_curve::Generate;
+use jaws::crypto::pkcs8::DecodePrivateKey;
+use jaws::crypto::{ecdsa, p256};
 use yacme::protocol::Url;
 use yacme::schema::authorizations::AuthorizationStatus;
 use yacme::schema::challenges::{ChallengeKind, Http01Challenge};

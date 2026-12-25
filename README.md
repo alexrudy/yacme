@@ -34,8 +34,9 @@ Using the high level service interface, you can connect to letsencrypt (or reall
 
 use std::sync::Arc;
 
-use pkcs8::DecodePrivateKey;
-use p256::elliptic_curve::Generate;
+use jaws::crypto::p256::elliptic_curve::Generate;
+use jaws::crypto::pkcs8::DecodePrivateKey;
+use jaws::crypto::{ecdsa, p256};
 use yacme::schema::authorizations::AuthorizationStatus;
 use yacme::schema::challenges::{ChallengeKind, Http01Challenge};
 

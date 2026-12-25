@@ -11,8 +11,9 @@ use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
 
-use p256::elliptic_curve::Generate;
-use pkcs8::DecodePrivateKey;
+use jaws::crypto::p256::elliptic_curve::Generate;
+use jaws::crypto::pkcs8::DecodePrivateKey;
+use jaws::crypto::{ecdsa, p256};
 use reqwest::Url;
 use serde::Serialize;
 use yacme::protocol::jose::AccountKeyIdentifier;

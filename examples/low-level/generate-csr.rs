@@ -1,4 +1,5 @@
-use pkcs8::DecodePrivateKey;
+use jaws::crypto::pkcs8::DecodePrivateKey;
+use jaws::crypto::{ecdsa, p256};
 use yacme::cert::CertificateSigningRequest;
 
 #[tokio::main]

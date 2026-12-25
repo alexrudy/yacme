@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use jaws::crypto::signature;
 use x509_cert::der::{
     Encode, FixedTag,
     asn1::{Ia5StringRef, SetOfVec},
@@ -239,6 +240,7 @@ impl AsRef<[u8]> for SignedCertificateRequest {
 #[cfg(test)]
 mod test {
     use der::Decode;
+    use jaws::crypto::{ecdsa, p256};
     use p256::elliptic_curve::Generate;
 
     use super::*;
@@ -251,7 +253,7 @@ mod test {
         csr.push("example.com");
 
         let signed = csr
-            .sign::<::ecdsa::SigningKey<p256::NistP256>, ::ecdsa::der::Signature<p256::NistP256>>(
+            .sign::<jaws::crypto::ecdsa::SigningKey<p256::NistP256>, jaws::crypto::ecdsa::der::Signature<p256::NistP256>>(
                 &key,
             );
 

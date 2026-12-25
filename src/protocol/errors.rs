@@ -1,6 +1,6 @@
 //! Errors which occur when working with an ACME Protocol
 
-use core::fmt;
+use std::fmt;
 
 use bytes::Bytes;
 use reqwest::header::HeaderValue;
@@ -107,7 +107,7 @@ pub enum AcmeError {
 
     /// The signing algorithm encountered an error.
     #[error("An error occured while signing the JWS token: {0}")]
-    Signing(#[source] signature::Error),
+    Signing(#[source] jaws::crypto::signature::Error),
 
     /// Some data was missing from an input.
     #[error("Required configuration data is missing: {0}")]
@@ -163,9 +163,10 @@ impl From<jaws::token::TokenSigningError> for AcmeError {
     fn from(error: jaws::token::TokenSigningError) -> Self {
         match error {
             jaws::token::TokenSigningError::Signing(error) => {
-                AcmeError::Signing(signature::Error::from_source(error))
+                AcmeError::Signing(jaws::crypto::signature::Error::from_source(error))
             }
             jaws::token::TokenSigningError::Serialization(error) => AcmeError::JsonSerialize(error),
+            other => AcmeError::Signing(jaws::crypto::signature::Error::from_source(other)),
         }
     }
 }

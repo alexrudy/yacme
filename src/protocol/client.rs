@@ -130,11 +130,12 @@ impl Default for AcmeClientConfiguration {
 /// # use yacme::protocol::AcmeClient;
 /// # use yacme::protocol::Request;
 /// # use yacme::protocol::Response;
-/// # use p256::elliptic_curve::Generate;
+/// # use jaws::crypto::p256::elliptic_curve::Generate;
+/// # use jaws::crypto::{ecdsa, p256};
 /// #
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 ///
-/// let key: Arc<::ecdsa::SigningKey<p256::NistP256>> = Arc::new(::ecdsa::SigningKey::generate());
+/// let key: Arc<ecdsa::SigningKey<p256::NistP256>> = Arc::new(ecdsa::SigningKey::generate());
 ///
 /// let mut client = AcmeClient::default();
 /// client.set_new_nonce_url("https://acme.example.com/new-nonce".parse().unwrap());

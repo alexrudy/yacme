@@ -9,9 +9,9 @@ use crate::protocol::Base64Data;
 use chrono::{DateTime, Utc};
 use der::Decode;
 use der::EncodePem;
+use jaws::crypto::signature::Keypair;
 use pem_rfc7468::PemLabel;
 use serde::{Deserialize, Serialize};
-use signature::Keypair;
 use x509_cert::spki::DynSignatureAlgorithmIdentifier;
 
 use super::identifier::Identifier;
@@ -154,7 +154,7 @@ impl FinalizeOrder {
     /// The signing key used here **must** not be the same key used to identify the ACME account.
     pub fn new<K, S>(order: &Order, key: &K) -> Self
     where
-        K: signature::Signer<S> + Keypair + DynSignatureAlgorithmIdentifier,
+        K: jaws::crypto::signature::Signer<S> + Keypair + DynSignatureAlgorithmIdentifier,
         K::VerifyingKey:
             x509_cert::spki::EncodePublicKey + crate::cert::DynSubjectPublicKeyInfoOwned,
         S: x509_cert::spki::SignatureBitStringEncoding,
