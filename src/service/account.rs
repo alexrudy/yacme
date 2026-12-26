@@ -195,7 +195,7 @@ where
             .await?;
 
         let account_url = account
-            .location()
+            .location()?
             .ok_or_else(|| AcmeError::MissingData("account id URL"))?;
 
         Ok(Account::new(

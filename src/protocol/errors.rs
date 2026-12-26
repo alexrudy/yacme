@@ -117,6 +117,10 @@ pub enum AcmeError {
     #[error("Signing Key for {0} is missing")]
     MissingKey(&'static str),
 
+    /// The ACME provider returned a response header that could not be parsed.
+    #[error("The {0} header returned was not valid")]
+    InvalidHeader(&'static str),
+
     /// The ACME provider indicated that a resource is not ready. This usually indicates
     /// that an error occured during e.g. validation, or the prerequisites for waiting
     /// on some process from the ACME provider were not fulfilled.
