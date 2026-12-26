@@ -10,6 +10,7 @@ use std::fmt;
 /// An identifier for a certificate subject.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase", tag = "type")]
+#[non_exhaustive]
 pub enum Identifier {
     /// DNS identifiers for a certificate subject.
     Dns {
