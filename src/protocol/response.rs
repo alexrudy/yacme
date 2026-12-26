@@ -116,39 +116,37 @@ impl<T> Response<T> {
     }
 
     /// The URL from the `Location` HTTP header.
-    pub fn location(&self) -> Option<Url> {
-        self.headers.get(reqwest::header::LOCATION).map(|value| {
-            value
-                .to_str()
-                .unwrap_or_else(|_| {
-                    panic!(
-                        "valid text encoding in {} header",
-                        reqwest::header::LOCATION
-                    )
-                })
-                .parse()
-                .unwrap_or_else(|_| panic!("valid URL in {} header", reqwest::header::LOCATION))
-        })
+    ///
+    /// Returns `Ok(None)` when the header is absent, and an
+    /// [`AcmeError::InvalidHeader`] error when it is present but not valid.
+    pub fn location(&self) -> Result<Option<Url>, AcmeError> {
+        self.headers
+            .get(reqwest::header::LOCATION)
+            .map(|value| {
+                let text = value
+                    .to_str()
+                    .map_err(|_| AcmeError::InvalidHeader("Location"))?;
+                text.parse::<Url>()
+                    .map_err(|_| AcmeError::InvalidHeader("Location"))
+            })
+            .transpose()
     }
 
     /// The [`mime::Mime`] from the `Content-Type` header.
-    pub fn content_type(&self) -> Option<mime::Mime> {
-        self.headers.get(reqwest::header::CONTENT_TYPE).map(|v| {
-            v.to_str()
-                .unwrap_or_else(|_| {
-                    panic!(
-                        "valid text encoding in {} header",
-                        reqwest::header::CONTENT_TYPE
-                    )
-                })
-                .parse()
-                .unwrap_or_else(|_| {
-                    panic!(
-                        "valid MIME type in {} header",
-                        reqwest::header::CONTENT_TYPE
-                    )
-                })
-        })
+    ///
+    /// Returns `Ok(None)` when the header is absent, and an
+    /// [`AcmeError::InvalidHeader`] error when it is present but not valid.
+    pub fn content_type(&self) -> Result<Option<mime::Mime>, AcmeError> {
+        self.headers
+            .get(reqwest::header::CONTENT_TYPE)
+            .map(|value| {
+                let text = value
+                    .to_str()
+                    .map_err(|_| AcmeError::InvalidHeader("Content-Type"))?;
+                text.parse::<mime::Mime>()
+                    .map_err(|_| AcmeError::InvalidHeader("Content-Type"))
+            })
+            .transpose()
     }
 
     /// The response payload.
@@ -159,6 +157,69 @@ impl<T> Response<T> {
     /// Extract just the response payload.
     pub fn into_inner(self) -> T {
         self.payload
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::{HeaderValue, CONTENT_TYPE, LOCATION};
+
+    fn response_with(headers: HeaderMap) -> Response<()> {
+        Response {
+            url: "https://example.com/".parse::<Url>().unwrap(),
+            status: reqwest::StatusCode::OK,
+            headers,
+            payload: (),
+        }
+    }
+
+    #[test]
+    fn location_and_content_type_are_absent_or_parsed() {
+        let empty = response_with(HeaderMap::new());
+        assert!(empty.location().unwrap().is_none());
+        assert!(empty.content_type().unwrap().is_none());
+
+        let mut headers = HeaderMap::new();
+        headers.insert(LOCATION, HeaderValue::from_static("https://example.com/order/1"));
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        let valid = response_with(headers);
+        assert_eq!(
+            valid.location().unwrap().unwrap().as_str(),
+            "https://example.com/order/1"
+        );
+        assert_eq!(valid.content_type().unwrap().unwrap().to_string(), "application/json");
+    }
+
+    #[test]
+    fn malformed_headers_return_an_error_instead_of_panicking() {
+        // Non-UTF-8 header values.
+        let mut headers = HeaderMap::new();
+        headers.insert(LOCATION, HeaderValue::from_bytes(b"\xff").unwrap());
+        headers.insert(CONTENT_TYPE, HeaderValue::from_bytes(b"\xff").unwrap());
+        let binary = response_with(headers);
+        assert!(matches!(
+            binary.location(),
+            Err(AcmeError::InvalidHeader("Location"))
+        ));
+        assert!(matches!(
+            binary.content_type(),
+            Err(AcmeError::InvalidHeader("Content-Type"))
+        ));
+
+        // Valid UTF-8 but not a URL / MIME type.
+        let mut headers = HeaderMap::new();
+        headers.insert(LOCATION, HeaderValue::from_static("not a url"));
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("not a mime"));
+        let garbage = response_with(headers);
+        assert!(matches!(
+            garbage.location(),
+            Err(AcmeError::InvalidHeader("Location"))
+        ));
+        assert!(matches!(
+            garbage.content_type(),
+            Err(AcmeError::InvalidHeader("Content-Type"))
+        ));
     }
 }
 

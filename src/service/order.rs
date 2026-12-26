@@ -325,7 +325,9 @@ impl<'a, K> OrderBuilder<'a, K> {
             ))
             .await?;
 
-        let order_url = order.location().expect("New order should have a location");
+        let order_url = order
+            .location()?
+            .ok_or(AcmeError::MissingData("order location URL"))?;
         let order = Order::new(account, order.into_inner(), order_url);
 
         Ok(order)
