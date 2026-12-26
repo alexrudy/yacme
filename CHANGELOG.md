@@ -9,36 +9,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [7.0.0](https://github.com/alexrudy/yacme/compare/v6.0.0...v7.0.0) - 2026-12-26
 
-### Other
+This release fixes a number of places where YACME did not follow RFC 8555, and moves to jaws 3.0.
 
-- Merge pull request #112 from alexrudy/dep/jaws-3
-- Merge pull request #110 from alexrudy/fix/clear-account-contacts
-- Upgrade jaws to 3.0.0
-- Mark Identifier as non-exhaustive
-- Allow all account contacts to be removed
-- Merge pull request #105 from alexrudy/fix/order-polling-errors
-- Merge pull request #104 from alexrudy/fix/account-update-location
-- Merge pull request #106 from alexrudy/fix/order-list-pagination
-- Merge pull request #107 from alexrudy/fix/missing-replay-nonce
-- Merge pull request #108 from alexrudy/fix/bad-nonce-retry-count
-- Check the HTTP status of unsigned GET requests
-- Count bad nonce retries after the first attempt
-- Keep the server's error when a response has no nonce
-- Follow Link headers when listing orders
-- Report why an order failed and stop polling it
-- Don't require a Location header on account updates
-- Merge pull request #98 from alexrudy/fix/challenge-finalize-stale-status
-- Merge pull request #99 from alexrudy/fix/new-order-field-names
-- Merge pull request #100 from alexrudy/fix/external-account-binding-object
-- Merge pull request #101 from alexrudy/fix/account-update-kid
-- Merge pull request #102 from alexrudy/fix/http01-target-url
-- Make default and deserialized clients usable
-- Fix Http01Challenge::target_url and validate tokens
-- Sign account updates with the account URL
-- Send externalAccountBinding as a JWS object
-- Fix field names in newOrder requests
-- Fix Challenge::finalize reading stale challenge status
-- Upgrade jaws to the 3.0.0-rc
+### Breaking changes
+
+- Upgraded to jaws 3.0. Signing keys must satisfy the jaws 3 traits.
+- `Provider::from_url` is now a constructor, short for `Provider::build().directory_url(url).build()`. It no longer takes `&self`, and returns `BuilderError`.
+- `Http01Challenge::target_url` now takes the domain being authorized and returns a `Result`.
+- `schema::account::UpdateAccount::contact` is now an `Option<Contacts>`. `None` leaves the contacts unchanged, and an empty list removes them.
+- Removed `schema::orders::Orders::next`. The next page comes from the `Link` header, not the response body.
+- `Identifier` is now `#[non_exhaustive]`.
+
+### Changed behavior
+
+- `bad_nonce_retries` now counts retries after the first attempt, so the default of 3 allows four attempts.
+- `finalize_and_download` returns the order's error when issuance fails.
+- `Account::orders` now reads every page of the order list, up to the limit if one is given. The limit is checked after each page, so more orders than that can be returned.
+- Challenge tokens which are not base64url are rejected.
+
+### Fixed
+
+Accounts:
+
+- External account binding is sent as a JWS object rather than a string.
+- Account updates are signed with the account URL (`kid`).
+- Account updates no longer fail when the response has no `Location` header.
+- All contacts can now be removed from an account.
+
+Orders and challenges:
+
+- The requested validity period is sent as `notBefore` and `notAfter`, so servers now see it.
+- `Challenge::finalize` no longer returns `Ok` for a failed challenge.
+- Waiting for a certificate stops if the order is no longer processing.
+- Order lists with more than one page are read in full.
+- `Http01Challenge::target_url` no longer panics.
+
+Clients and errors:
+
+- Providers created with `from_url` or deserialized from storage can sign requests.
+- Default clients send a `User-Agent`.
+- An error response without a `Replay-Nonce` header reports the server's error, and invalid nonces are ignored.
+- `bad_nonce_retries(0)` sends the request once instead of not at all.
+- `AcmeClient::get` reports error statuses instead of trying to decode them.
+- Unrecognized jaws signing errors are returned as `AcmeError::Signing`.
 
 ## [6.0.0](https://github.com/alexrudy/yacme/compare/v5.0.1...v6.0.0) - 2026-11-14
 
