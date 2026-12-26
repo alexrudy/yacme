@@ -354,9 +354,11 @@ pub struct CreateAccount {
 #[derive(Debug, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAccount {
-    /// Replace the list of accounts on this account.
-    #[serde(skip_serializing_if = "Contacts::is_empty")]
-    pub contact: Contacts,
+    /// Replace the list of contacts on this account.
+    ///
+    /// `None` leaves the contacts unchanged, and an empty list removes them all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<Contacts>,
 
     /// Add a new external account binding
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -364,10 +366,10 @@ pub struct UpdateAccount {
 }
 
 impl UpdateAccount {
-    /// Create a new acccount update request
+    /// Create a request which replaces the contacts on an account.
     pub fn new(contact: Contacts) -> Self {
         Self {
-            contact,
+            contact: Some(contact),
             external_account_binding: None,
         }
     }
@@ -405,6 +407,15 @@ mod test {
 
         assert_eq!(account.status, AccountStatus::Valid);
         assert_eq!(account.orders, None);
+    }
+
+    #[test]
+    fn update_account_contacts() {
+        let unchanged = serde_json::to_value(UpdateAccount::default()).unwrap();
+        assert_eq!(unchanged, serde_json::json!({}));
+
+        let cleared = serde_json::to_value(UpdateAccount::new(Contacts::new())).unwrap();
+        assert_eq!(cleared, serde_json::json!({"contact": []}));
     }
 
     #[test]
