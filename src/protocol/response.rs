@@ -163,7 +163,7 @@ impl<T> Response<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqwest::header::{HeaderValue, CONTENT_TYPE, LOCATION};
+    use reqwest::header::{CONTENT_TYPE, HeaderValue, LOCATION};
 
     fn response_with(headers: HeaderMap) -> Response<()> {
         Response {
@@ -181,14 +181,20 @@ mod tests {
         assert!(empty.content_type().unwrap().is_none());
 
         let mut headers = HeaderMap::new();
-        headers.insert(LOCATION, HeaderValue::from_static("https://example.com/order/1"));
+        headers.insert(
+            LOCATION,
+            HeaderValue::from_static("https://example.com/order/1"),
+        );
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let valid = response_with(headers);
         assert_eq!(
             valid.location().unwrap().unwrap().as_str(),
             "https://example.com/order/1"
         );
-        assert_eq!(valid.content_type().unwrap().unwrap().to_string(), "application/json");
+        assert_eq!(
+            valid.content_type().unwrap().unwrap().to_string(),
+            "application/json"
+        );
     }
 
     #[test]
