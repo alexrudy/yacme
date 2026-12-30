@@ -508,4 +508,50 @@ mod tests {
             "{error}"
         );
     }
+
+    #[tokio::test]
+    async fn error_response_without_detail_preserves_subproblems() {
+        let base = crate::test_server::serve(|_, request| {
+            if request.method == "HEAD" {
+                return (vec![], String::new());
+            }
+            (
+                vec![("Status", "400 Bad Request".to_owned())],
+                serde_json::json!({
+                    "type": "urn:ietf:params:acme:error:malformed",
+                    "instance": "https://example.com/errors/42",
+                    "subproblems": [
+                        {
+                            "type": "urn:ietf:params:acme:error:rejectedIdentifier",
+                            "identifier": {"type": "dns", "value": "bad.example.com"},
+                        }
+                    ]
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let mut client = AcmeClient::default();
+        client.set_new_nonce_url(format!("{base}/new-nonce").parse().unwrap());
+        let url = format!("{base}/new-order").parse().unwrap();
+
+        let error = client
+            .get_as_post::<_, _, serde_json::Value>(url, crate::key!("ec-p255"))
+            .await
+            .unwrap_err();
+
+        match error {
+            AcmeError::Acme(doc) => {
+                assert_eq!(doc.detail(), None);
+                assert_eq!(doc.instance(), Some("https://example.com/errors/42"));
+                assert_eq!(doc.subproblems().len(), 1);
+                assert_eq!(
+                    doc.subproblems()[0].identifier(),
+                    Some(&crate::schema::Identifier::dns("bad.example.com".into()))
+                );
+            }
+            other => panic!("expected AcmeError::Acme, got {other}"),
+        }
+    }
 }

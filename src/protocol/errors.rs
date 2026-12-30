@@ -179,18 +179,40 @@ mod acme {
     use std::fmt;
 
     use serde::{Deserialize, Serialize};
-    use thiserror::Error;
+
+    use crate::schema::Identifier;
+
+    const BAD_NONCE_URN: &str = "urn:ietf:params:acme:error:badNonce";
+
+    fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+    where
+        T: Default + Deserialize<'de>,
+        D: serde::Deserializer<'de>,
+    {
+        Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+    }
 
     /// Error document returned by ACME servers when a request has caused an
     /// error.
     ///
-    /// ACME Error documents follow RFC 7807 "Problem Details for HTTP APIs".
-    #[derive(Debug, Clone, Error, Serialize, Deserialize)]
-    #[serde(from = "RawErrorInfo")]
-    #[error("{code}: {detail}")]
+    /// ACME Error documents follow RFC 7807 "Problem Details for HTTP APIs"
+    /// and RFC 8555 Section 6.7.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct AcmeErrorDocument {
+        #[serde(rename = "type")]
         code: AcmeErrorCode,
-        detail: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "deserialize_null_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        subproblems: Vec<AcmeErrorDocument>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identifier: Option<Identifier>,
     }
 
     impl AcmeErrorDocument {
@@ -201,18 +223,69 @@ mod acme {
 
         /// The error message, intended to be human readable, in the
         /// ACME error document.
+        ///
+        /// Returns an empty string if the `detail` field was omitted. Use
+        /// [`AcmeErrorDocument::detail`] to distinguish an absent `detail`
+        /// field.
         pub fn message(&self) -> &str {
-            &self.detail
+            self.detail.as_deref().unwrap_or("")
+        }
+
+        /// The optional `detail` field from the RFC 7807 problem document.
+        pub fn detail(&self) -> Option<&str> {
+            self.detail.as_deref()
+        }
+
+        /// The optional `instance` URI reference identifying the specific
+        /// occurrence of the problem.
+        pub fn instance(&self) -> Option<&str> {
+            self.instance.as_deref()
+        }
+
+        /// Subproblems describing individual errors, such as per-identifier
+        /// failures (RFC 8555 Section 6.7.1).
+        pub fn subproblems(&self) -> &[AcmeErrorDocument] {
+            &self.subproblems
+        }
+
+        /// The ACME identifier associated with this subproblem, if present.
+        pub fn identifier(&self) -> Option<&Identifier> {
+            self.identifier.as_ref()
         }
     }
+
+    impl fmt::Display for AcmeErrorDocument {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{}", self.code)?;
+            if let Some(detail) = &self.detail {
+                write!(f, ": {detail}")?;
+            }
+            if !self.subproblems.is_empty() {
+                write!(f, " (")?;
+                for (i, sub) in self.subproblems.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, "; ")?;
+                    }
+                    if let Some(identifier) = &sub.identifier {
+                        write!(f, "[{identifier}] ")?;
+                    }
+                    write!(f, "{sub}")?;
+                }
+                write!(f, ")")?;
+            }
+            Ok(())
+        }
+    }
+
+    impl core::error::Error for AcmeErrorDocument {}
 
     /// Specific code indicating the kind of error that an ACME server
     /// encountered.
     ///
-    /// These codes are specified in RFC 8885.
+    /// These codes are specified in RFC 8555.
     ///
     /// Not all codes are implemented here.
-    #[derive(Debug, Serialize, Clone)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     #[non_exhaustive]
     pub enum AcmeErrorCode {
         /// A bad nonce was sent with the request. Try again with a new nonce.
@@ -220,6 +293,34 @@ mod acme {
 
         /// Some other error occured.
         Other(String),
+    }
+
+    impl AcmeErrorCode {
+        /// The error type URI string for this error code.
+        pub fn as_str(&self) -> &str {
+            match self {
+                AcmeErrorCode::BadNonce => BAD_NONCE_URN,
+                AcmeErrorCode::Other(message) => message.as_str(),
+            }
+        }
+    }
+
+    impl Serialize for AcmeErrorCode {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            serializer.serialize_str(self.as_str())
+        }
+    }
+
+    impl<'de> Deserialize<'de> for AcmeErrorCode {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            String::deserialize(deserializer).map(Self::from)
+        }
     }
 
     impl fmt::Display for AcmeErrorCode {
@@ -258,20 +359,160 @@ mod acme {
             }
         }
     }
+}
 
-    /// Deserializable format for an ACME error document.
-    #[derive(Debug, Clone, Deserialize)]
-    struct RawErrorInfo {
-        r#type: String,
-        detail: String,
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::schema::{Identifier, Order, challenges::Challenge};
+
+    #[test]
+    fn error_document_without_detail_parses() {
+        let doc: AcmeErrorDocument = serde_json::from_value(json!({
+            "type": "urn:ietf:params:acme:error:unauthorized",
+        }))
+        .unwrap();
+
+        assert_eq!(doc.detail(), None);
+        assert_eq!(doc.message(), "");
+        assert_eq!(doc.instance(), None);
+        assert!(doc.subproblems().is_empty());
+        assert_eq!(doc.identifier(), None);
+        assert_eq!(doc.to_string(), "urn:ietf:params:acme:error:unauthorized");
+
+        let serialized = serde_json::to_value(&doc).unwrap();
+        assert_eq!(
+            serialized,
+            json!({
+                "type": "urn:ietf:params:acme:error:unauthorized",
+            })
+        );
+        let roundtripped: AcmeErrorDocument = serde_json::from_value(serialized).unwrap();
+        assert_eq!(roundtripped, doc);
     }
 
-    impl From<RawErrorInfo> for AcmeErrorDocument {
-        fn from(value: RawErrorInfo) -> Self {
-            AcmeErrorDocument {
-                code: value.r#type.into(),
-                detail: value.detail,
-            }
-        }
+    #[test]
+    fn error_document_handles_null_optional_fields() {
+        let doc: AcmeErrorDocument = serde_json::from_value(json!({
+            "type": "urn:ietf:params:acme:error:malformed",
+            "detail": null,
+            "instance": null,
+            "subproblems": null,
+            "identifier": null,
+        }))
+        .unwrap();
+
+        assert_eq!(doc.detail(), None);
+        assert_eq!(doc.instance(), None);
+        assert!(doc.subproblems().is_empty());
+        assert_eq!(doc.identifier(), None);
+    }
+
+    #[test]
+    fn error_document_preserves_instance_and_subproblems() {
+        let input = json!({
+            "type": "urn:ietf:params:acme:error:malformed",
+            "detail": "Some of the identifiers requested were rejected",
+            "instance": "/acme/errors/123",
+            "subproblems": [
+                {
+                    "type": "urn:ietf:params:acme:error:malformed",
+                    "detail": "Invalid underscore in DNS name \"_example.org\"",
+                    "identifier": {
+                        "type": "dns",
+                        "value": "_example.org",
+                    }
+                },
+                {
+                    "type": "urn:ietf:params:acme:error:rejectedIdentifier",
+                    "identifier": {
+                        "type": "dns",
+                        "value": "example.com",
+                    }
+                }
+            ]
+        });
+
+        let doc: AcmeErrorDocument = serde_json::from_value(input.clone()).unwrap();
+
+        assert_eq!(
+            doc.kind(),
+            &AcmeErrorCode::Other("urn:ietf:params:acme:error:malformed".into())
+        );
+        assert_eq!(
+            doc.detail(),
+            Some("Some of the identifiers requested were rejected")
+        );
+        assert_eq!(doc.instance(), Some("/acme/errors/123"));
+        assert_eq!(doc.subproblems().len(), 2);
+        assert_eq!(
+            doc.subproblems()[0].identifier(),
+            Some(&Identifier::dns("_example.org".into()))
+        );
+        assert_eq!(
+            doc.subproblems()[0].detail(),
+            Some("Invalid underscore in DNS name \"_example.org\"")
+        );
+        assert_eq!(
+            doc.subproblems()[1].identifier(),
+            Some(&Identifier::dns("example.com".into()))
+        );
+        assert_eq!(doc.subproblems()[1].detail(), None);
+        assert_eq!(
+            doc.to_string(),
+            "urn:ietf:params:acme:error:malformed: Some of the identifiers requested were rejected ([_example.org] urn:ietf:params:acme:error:malformed: Invalid underscore in DNS name \"_example.org\"; [example.com] urn:ietf:params:acme:error:rejectedIdentifier)"
+        );
+
+        let serialized = serde_json::to_value(&doc).unwrap();
+        assert_eq!(serialized, input);
+        let roundtripped: AcmeErrorDocument = serde_json::from_value(serialized).unwrap();
+        assert_eq!(roundtripped, doc);
+    }
+
+    #[test]
+    fn order_and_challenge_with_error_roundtrip() {
+        let order_json = json!({
+            "status": "invalid",
+            "identifiers": [{"type": "dns", "value": "example.com"}],
+            "error": {
+                "type": "urn:ietf:params:acme:error:unauthorized",
+                "detail": "Account not authorized",
+                "instance": "https://example.com/acme/errors/order-1",
+                "subproblems": [
+                    {
+                        "type": "urn:ietf:params:acme:error:rejectedIdentifier",
+                        "identifier": {"type": "dns", "value": "example.com"},
+                    }
+                ]
+            },
+            "authorizations": ["https://example.com/acme/authz/1"],
+            "finalize": "https://example.com/acme/order/1/finalize",
+        });
+
+        let order: Order = serde_json::from_value(order_json).unwrap();
+        let serialized = serde_json::to_value(&order).unwrap();
+        let roundtripped: Order = serde_json::from_value(serialized).unwrap();
+        assert_eq!(roundtripped.error(), order.error());
+
+        let challenge_json = json!({
+            "type": "http-01",
+            "url": "https://example.com/acme/chall/1",
+            "status": "invalid",
+            "token": "DGyRejmCefe7v4NfDGDKfA",
+            "error": {
+                "type": "urn:ietf:params:acme:error:badNonce",
+            },
+        });
+
+        let challenge: Challenge = serde_json::from_value(challenge_json).unwrap();
+        let serialized = serde_json::to_value(&challenge).unwrap();
+        let roundtripped: Challenge = serde_json::from_value(serialized).unwrap();
+        assert_eq!(roundtripped.error(), challenge.error());
+        assert_eq!(
+            roundtripped.error().unwrap().kind(),
+            &AcmeErrorCode::BadNonce
+        );
     }
 }
