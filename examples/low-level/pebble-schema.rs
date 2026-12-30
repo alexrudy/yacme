@@ -14,8 +14,8 @@ use std::sync::Arc;
 use jaws::crypto::p256::elliptic_curve::Generate;
 use jaws::crypto::pkcs8::DecodePrivateKey;
 use jaws::crypto::{ecdsa, p256};
-use reqwest::Url;
 use serde::Serialize;
+use yacme::RootCertificate;
 use yacme::protocol::jose::AccountKeyIdentifier;
 use yacme::protocol::{AcmeClient, AcmeError, Response};
 use yacme::schema::account::{Contacts, CreateAccount};
@@ -59,27 +59,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     tracing::debug!("Loading root certificate from {PEBBLE_ROOT_CA}");
-    let cert = reqwest::Certificate::from_pem(&read_bytes(PEBBLE_ROOT_CA)?)?;
-    let client = reqwest::Client::builder()
-        .add_root_certificate(cert.clone())
-        .user_agent(yacme::YACME_USER_AGENT)
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
-
-    tracing::info!("Fetching directory");
-    let directory: Directory = client
-        .get::<Url>(DIRECTORY.parse().unwrap())
-        .send()
-        .await?
-        .json()
-        .await?;
-
+    let cert = RootCertificate::from_pem(&read_bytes(PEBBLE_ROOT_CA)?)?;
     // Client maintains synchronous state, and so requires a mutable / exclusive reference.
     let mut client = AcmeClient::builder()
         .add_root_certificate(cert)
         .timeout(std::time::Duration::from_secs(30))
-        .with_nonce_url(directory.new_nonce.clone())
         .build()?;
+
+    tracing::info!("Fetching directory");
+    let directory: Directory = client.get(DIRECTORY.parse()?).await?.into_inner();
+    client.set_new_nonce_url(directory.new_nonce.clone());
 
     tracing::info!("Loading private key from {PRIVATE_KEY_PATH:?}");
     let key = Arc::new(read_private_key(PRIVATE_KEY_PATH)?);

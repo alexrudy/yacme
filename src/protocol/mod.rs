@@ -19,7 +19,9 @@ pub mod request;
 pub mod response;
 
 pub use client::AcmeClient;
+pub use client::RootCertificate;
 pub use errors::AcmeError;
+pub use errors::HttpError;
 pub use jaws::base64data::Base64Data;
 pub use jaws::base64data::Base64JSON;
 pub use jaws::base64data::Base64Signature;
@@ -37,9 +39,9 @@ pub type Result<T> = ::std::result::Result<T, AcmeError>;
 /// a [`std::fmt::Debug`] implementation which prints the
 /// full URL (rather than the parsed parts) for compactness.
 ///
-/// This tries to be a drop-in replacement for [`reqwest::Url`].
+/// This tries to be a drop-in replacement for [`url::Url`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Hash)]
-pub struct Url(reqwest::Url);
+pub struct Url(url::Url);
 
 impl Url {
     /// Underlying string representation of the URL.
@@ -59,19 +61,19 @@ impl Url {
 }
 
 impl Deref for Url {
-    type Target = reqwest::Url;
+    type Target = url::Url;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl From<reqwest::Url> for Url {
-    fn from(value: reqwest::Url) -> Self {
+impl From<url::Url> for Url {
+    fn from(value: url::Url) -> Self {
         Url(value)
     }
 }
 
-impl From<Url> for reqwest::Url {
+impl From<Url> for url::Url {
     fn from(value: Url) -> Self {
         value.0
     }
@@ -90,7 +92,7 @@ impl std::fmt::Debug for Url {
 }
 
 impl FromStr for Url {
-    type Err = <reqwest::Url as FromStr>::Err;
+    type Err = url::ParseError;
 
     fn from_str(s: &str) -> ::std::result::Result<Self, Self::Err> {
         s.parse().map(Url)
@@ -131,10 +133,10 @@ pub(crate) mod test {
             }
 
             let (code, _reason) = status.split_once(' ').unwrap();
-            reqwest::StatusCode::from_u16(code.parse().unwrap()).unwrap()
+            http::StatusCode::from_u16(code.parse().unwrap()).unwrap()
         };
 
-        let mut headers = reqwest::header::HeaderMap::new();
+        let mut headers = http::header::HeaderMap::new();
 
         for line in lines.by_ref() {
             if line.is_empty() {
@@ -142,7 +144,7 @@ pub(crate) mod test {
             } else {
                 let (name, value) = line.trim().split_once(": ").unwrap();
                 headers.append(
-                    reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                    http::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
                     value.parse().unwrap(),
                 );
             }

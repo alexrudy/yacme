@@ -48,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     tracing::debug!("Loading root certificate from {PEBBLE_ROOT_CA}");
-    let cert = reqwest::Certificate::from_pem(&std::fs::read(PEBBLE_ROOT_CA)?)?;
+    let cert = yacme::RootCertificate::from_pem(&std::fs::read(PEBBLE_ROOT_CA)?)?;
 
     let provider = yacme::service::Provider::build()
         .directory_url(yacme::service::provider::PEBBLE.parse().unwrap())

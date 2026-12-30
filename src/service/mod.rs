@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::protocol::{AcmeError, Url};
+use crate::protocol::{AcmeError, HttpError, RootCertificate, Url};
 use crate::schema::directory::Directory;
 
 pub mod account;
@@ -108,7 +108,7 @@ impl Provider {
 pub enum BuilderError {
     /// An error occured while building the underlying HTTP client.
     #[error("Building HTTPS client: {0}")]
-    Client(#[source] reqwest::Error),
+    Client(#[source] HttpError),
 
     /// No directory URL was specified, and the directory was not specified.
     #[error("Missing provider URL")]
@@ -139,7 +139,7 @@ impl ProviderBuilder {
     }
 
     /// Explicitly add an additional root certificate to the underlying HTTP client.
-    pub fn add_root_certificate(mut self, cert: reqwest::Certificate) -> Self {
+    pub fn add_root_certificate(mut self, cert: RootCertificate) -> Self {
         self.client = self.client.add_root_certificate(cert);
         self
     }

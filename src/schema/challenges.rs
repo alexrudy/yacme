@@ -4,7 +4,6 @@
 //! of an authorization.
 
 use std::ops::Deref;
-use std::str::FromStr;
 
 use base64ct::Encoding as _;
 use chrono::{DateTime, Utc};
@@ -241,7 +240,7 @@ impl Http01Challenge {
     /// `domain`.
     ///
     /// Serve the [key authorization](Http01Challenge::authorization) there.
-    pub fn target_url(&self, domain: &str) -> Result<Url, <reqwest::Url as FromStr>::Err> {
+    pub fn target_url(&self, domain: &str) -> Result<Url, url::ParseError> {
         format!("http://{domain}/.well-known/acme-challenge/{}", self.token).parse()
     }
 

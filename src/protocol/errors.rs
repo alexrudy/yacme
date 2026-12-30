@@ -3,7 +3,7 @@
 use std::fmt;
 
 use bytes::Bytes;
-use reqwest::header::HeaderValue;
+use http::header::HeaderValue;
 use thiserror::Error;
 
 pub use self::acme::{AcmeErrorCode, AcmeErrorDocument};
@@ -11,13 +11,13 @@ pub use self::acme::{AcmeErrorCode, AcmeErrorDocument};
 /// An HTTP error response was returned, but it wasn't an Acme Error document
 #[derive(Debug, Clone)]
 pub struct AcmeHTTPError {
-    status: reqwest::StatusCode,
+    status: http::StatusCode,
     body: Option<Bytes>,
 }
 
 impl AcmeHTTPError {
     /// Create a new HTTP error
-    pub(crate) fn new(status: reqwest::StatusCode, body: Option<Bytes>) -> Self {
+    pub(crate) fn new(status: http::StatusCode, body: Option<Bytes>) -> Self {
         Self { status, body }
     }
 
@@ -27,7 +27,7 @@ impl AcmeHTTPError {
     }
 
     /// Returned HTTP status code
-    pub fn status(&self) -> reqwest::StatusCode {
+    pub fn status(&self) -> http::StatusCode {
         self.status
     }
 }
@@ -49,6 +49,49 @@ impl fmt::Display for AcmeHTTPError {
 
 impl core::error::Error for AcmeHTTPError {}
 
+/// An error from the underlying HTTP client, such as a failure to connect.
+///
+/// The HTTP client is an implementation detail, so this type is opaque. Use its
+/// methods to tell failures apart, rather than downcasting
+/// [`source`][core::error::Error::source].
+#[derive(Debug)]
+pub struct HttpError(reqwest::Error);
+
+// There is no `From<reqwest::Error>`, since that would make reqwest part of the
+// public API.
+impl HttpError {
+    pub(crate) fn new(error: reqwest::Error) -> Self {
+        Self(error)
+    }
+
+    /// Whether the request timed out.
+    pub fn is_timeout(&self) -> bool {
+        self.0.is_timeout()
+    }
+
+    /// Whether the client failed to connect to the server.
+    pub fn is_connect(&self) -> bool {
+        self.0.is_connect()
+    }
+
+    /// The HTTP status, if the error came from an unsuccessful response.
+    pub fn status(&self) -> Option<http::StatusCode> {
+        self.0.status()
+    }
+}
+
+impl fmt::Display for HttpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl core::error::Error for HttpError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// Unified error type for errors arising from the ACME protocol.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -57,10 +100,10 @@ pub enum AcmeError {
     #[error("An error occured with the ACME service: {0}")]
     Acme(#[source] self::acme::AcmeErrorDocument),
 
-    /// The `reqwest` library encountered an error while fulfilling the HTTP
+    /// The HTTP client encountered an error while fulfilling the HTTP
     /// request, and the ACME provider did not provide a corresponding error document.
     #[error("An error occured during the network request: {0}")]
-    HttpRequest(#[from] reqwest::Error),
+    HttpRequest(#[from] HttpError),
 
     /// The provider returned a non-200 HTTP response, but it was not in the form of
     /// an ACME error document.
@@ -100,10 +143,10 @@ pub enum AcmeError {
     #[error("Exhausted {0} retries trying to get a valid nonce.")]
     NonceRetriesExhausted(usize),
 
-    /// The `reqwest` library encountered an error while making an additional HTTP
+    /// The HTTP client encountered an error while making an additional HTTP
     /// request to get a new nonce, and the ACME provider did not provide a corresponding error document.
     #[error("An error occured during a network request to fetch a new nonce: {0}")]
-    NonceRequest(#[source] reqwest::Error),
+    NonceRequest(#[source] HttpError),
 
     /// The signing algorithm encountered an error.
     #[error("An error occured while signing the JWS token: {0}")]
@@ -148,9 +191,14 @@ impl AcmeError {
         AcmeError::JsonSerialize(error)
     }
 
+    /// Constructor for an HTTP request error.
+    pub(crate) fn http(error: reqwest::Error) -> Self {
+        AcmeError::HttpRequest(HttpError::new(error))
+    }
+
     /// Constructor for a Nonce request error.
-    pub fn nonce(error: reqwest::Error) -> Self {
-        AcmeError::NonceRequest(error)
+    pub(crate) fn nonce(error: reqwest::Error) -> Self {
+        AcmeError::NonceRequest(HttpError::new(error))
     }
 }
 

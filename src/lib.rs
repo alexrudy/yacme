@@ -13,6 +13,8 @@ pub mod protocol;
 pub mod schema;
 pub mod service;
 
+pub use protocol::client::RootCertificate;
+
 #[cfg(feature = "pebble")]
 pub mod pebble;
 

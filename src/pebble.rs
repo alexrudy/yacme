@@ -12,6 +12,9 @@ use std::{
 use fd_lock::{RwLock, RwLockWriteGuard};
 use serde::Serialize;
 
+use crate::RootCertificate;
+use crate::protocol::HttpError;
+
 /// Parse an HTTP response formatted like an RFC 8555 example.
 ///
 /// The response body is not parsed, and instead passed literally in the
@@ -287,9 +290,9 @@ impl Pebble {
     }
 
     /// Wait for the pebble server to be ready.
-    pub async fn ready(&self) -> Result<(), reqwest::Error> {
+    pub async fn ready(&self) -> Result<(), HttpError> {
         let client = reqwest::Client::builder()
-            .add_root_certificate(self.certificate())
+            .add_root_certificate(self.certificate().into_inner())
             .retry(reqwest::retry::for_host(self.hostname.clone()).max_retries_per_request(100))
             .timeout(Duration::from_secs(20))
             .user_agent(crate::YACME_USER_AGENT)
@@ -313,21 +316,21 @@ impl Pebble {
                     "Error response from pebble:\n{}",
                     resp.text().await.unwrap_or("".to_owned())
                 );
-                Err(err)
+                Err(HttpError::new(err))
             }
             Err(error) => {
                 tracing::trace!("Error connecting to pebble: {}", error);
                 eprintln!("{:?}", error);
-                Err(error)
+                Err(HttpError::new(error))
             }
         }
     }
 
     /// Get the pebble root CA certificate.
-    pub fn certificate(&self) -> reqwest::Certificate {
+    pub fn certificate(&self) -> RootCertificate {
         let cert = self.directory.join("pebble.minica.pem");
 
-        reqwest::Certificate::from_pem(&std::fs::read(cert).expect("read pebble root CA"))
+        RootCertificate::from_pem(&std::fs::read(cert).expect("read pebble root CA"))
             .expect("valid pebble root CA")
     }
 

@@ -37,8 +37,8 @@
 use std::fmt::Write;
 use std::{ops::Deref, sync::Arc};
 
+use http::header::HeaderMap;
 use jaws::token::{Signed, TokenFormat, Unsigned};
-use reqwest::header::HeaderMap;
 use serde::Serialize;
 
 use super::AcmeError;
@@ -372,20 +372,20 @@ where
 
     /// Sign and finalize this request so that it can be sent over HTTP.
     ///
-    /// The resulting [`SignedRequest`] can be converted to a [`reqwest::Request`]
+    /// The resulting [`SignedRequest`] can be converted to a [`http::Request`]
     /// for transmission. Normally, this method is not necessary - the [`crate::protocol::AcmeClient`]
     /// provides [`crate::protocol::AcmeClient::execute`] for executing [`Request`] objects natively.
     pub fn sign(&self, nonce: Nonce) -> Result<SignedRequest, AcmeError> {
         let signed_token = self.signed_token(nonce)?;
-        let mut request = reqwest::Request::new(reqwest::Method::POST, self.url.clone().into());
-        *request.headers_mut() = self.headers.clone();
-        request
-            .headers_mut()
-            .insert(reqwest::header::CONTENT_TYPE, CONTENT_JOSE.parse().unwrap());
+        let mut headers = self.headers.clone();
+        headers.insert(http::header::CONTENT_TYPE, CONTENT_JOSE.parse().unwrap());
         let body = serde_json::to_vec(&signed_token).map_err(AcmeError::ser)?;
-        *request.body_mut() = Some(body.into());
 
-        Ok(SignedRequest(request))
+        Ok(SignedRequest {
+            url: self.url.clone(),
+            headers,
+            body,
+        })
     }
 }
 
@@ -433,14 +433,14 @@ impl<T, K> Request<T, K> {
 
         // Host: header
         if let Some(host) = self.url.host() {
-            writeln!(f, "{}: {}", reqwest::header::HOST.titlecase(), host)?;
+            writeln!(f, "{}: {}", http::header::HOST.titlecase(), host)?;
         }
 
         // Content-Type: header
         writeln!(
             f,
             "{}: {}",
-            reqwest::header::CONTENT_TYPE.titlecase(),
+            http::header::CONTENT_TYPE.titlecase(),
             CONTENT_JOSE
         )?;
 
@@ -484,17 +484,29 @@ where
 /// and has been signed with a private key.
 ///
 /// This request is ready to be transmitted over HTTP.
-pub struct SignedRequest(reqwest::Request);
+pub struct SignedRequest {
+    url: Url,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
 
 impl SignedRequest {
     pub(crate) fn into_inner(self) -> reqwest::Request {
-        self.0
+        let mut request = reqwest::Request::new(http::Method::POST, self.url.into());
+        *request.headers_mut() = self.headers;
+        *request.body_mut() = Some(self.body.into());
+        request
     }
 }
 
-impl From<SignedRequest> for reqwest::Request {
-    fn from(value: SignedRequest) -> Self {
-        value.0
+/// Fails if the request's URL is not a valid [`http::Uri`].
+impl TryFrom<SignedRequest> for http::Request<Vec<u8>> {
+    type Error = http::Error;
+
+    fn try_from(value: SignedRequest) -> Result<Self, Self::Error> {
+        let mut request = http::Request::post(value.url.as_str()).body(value.body)?;
+        *request.headers_mut() = value.headers;
+        Ok(request)
     }
 }
 
@@ -592,10 +604,15 @@ mod test {
             .insert("X-Foo", "bar".parse().unwrap());
 
         let signed = request.sign("foo".into()).unwrap();
-        assert_eq!(signed.0.headers().get("X-Foo").unwrap(), "bar");
+        let sent = http::Request::try_from(signed).unwrap();
+        assert_eq!(sent.method(), http::Method::POST);
+        assert_eq!(sent.uri(), "https://letsencrypt.test/new-orderz");
+        assert_eq!(sent.headers().get("X-Foo").unwrap(), "bar");
         assert_eq!(
-            signed.0.headers().get("Content-Type").unwrap(),
+            sent.headers().get("Content-Type").unwrap(),
             "application/jose+json"
         );
+        let body: serde_json::Value = serde_json::from_slice(sent.body()).unwrap();
+        assert!(body.get("signature").is_some());
     }
 }
