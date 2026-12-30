@@ -38,8 +38,8 @@ version = "3"
 features = ["ecdsa", "p256", "rsa", "hmac"]
 
 [dependencies.reqwest]
-version = "0.12"
-features = ["rustls-tls", "json"]
+version = "0.13"
+features = ["rustls", "json"]
 default-features = false
 
 [dev-dependencies]
