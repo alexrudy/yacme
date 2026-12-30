@@ -354,6 +354,10 @@ pub(crate) async fn list<K>(
 where
     K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
 {
+    if limit == Some(0) {
+        return Ok(Vec::new());
+    }
+
     let client = account.client();
     let mut request = Request::get(
         account
@@ -379,12 +383,10 @@ where
                 .await?;
             let order = Order::new(account, response.into_inner(), order_url);
             orders.push(order);
-        }
 
-        if let Some(lim) = limit
-            && orders.len() >= lim
-        {
-            return Ok(orders);
+            if limit == Some(orders.len()) {
+                return Ok(orders);
+            }
         }
 
         // Stop if the provider links back to a page we have already read.

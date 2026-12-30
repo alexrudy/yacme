@@ -94,7 +94,10 @@ impl<K> Account<K> {
         OrderBuilder::new(self)
     }
 
-    /// Get a list of orders associated with this account
+    /// Get a list of orders associated with this account.
+    ///
+    /// Fetch at most `limit` orders across all pages, or all orders for `None`.
+    /// A limit of zero returns an empty list without making any requests.
     pub async fn orders(&self, limit: Option<usize>) -> Result<Vec<Order<'_, K>>, AcmeError>
     where
         K: jaws::algorithms::TokenSigner<jaws::SignatureBytes>,
