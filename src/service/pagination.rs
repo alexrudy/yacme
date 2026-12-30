@@ -35,6 +35,8 @@ pub(crate) fn next_page(base: &Url, headers: &HeaderMap) -> Option<Url> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use serde_json::json;
 
     use super::*;
@@ -70,11 +72,15 @@ mod tests {
         assert_eq!(next(&[]), None);
     }
 
-    #[tokio::test]
-    async fn orders_follows_next_links() {
-        let base = test_server::serve(|base, request| {
+    // Return both the orders and the requests made to list and fetch them.
+    async fn list_orders(limit: Option<usize>) -> (Vec<String>, Vec<String>) {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let base = test_server::serve(move |base, request| {
             let url = |path: &str| format!("{base}{path}");
-            let page = |order: &str| json!({"orders": [url(order)]}).to_string();
+            if request.path.starts_with("/order") {
+                seen.lock().unwrap().push(request.path.clone());
+            }
 
             match request.path.as_str() {
                 "/new-account" => (
@@ -84,11 +90,11 @@ mod tests {
                 // The last page links back to itself, which must not loop.
                 "/orders" => (
                     vec![("Link", r#"</orders/2>;rel="next""#.to_owned())],
-                    page("/order/1"),
+                    json!({"orders": [url("/order/1"), url("/order/2")]}).to_string(),
                 ),
                 "/orders/2" => (
                     vec![("Link", r#"</orders/2>;rel="next""#.to_owned())],
-                    page("/order/2"),
+                    json!({"orders": [url("/order/3"), url("/order/4")]}).to_string(),
                 ),
                 _ => (
                     vec![],
@@ -110,9 +116,42 @@ mod tests {
             .create()
             .await
             .unwrap();
-        let orders = account.orders(None).await.unwrap();
+        let orders = account.orders(limit).await.unwrap();
+        let urls = orders
+            .iter()
+            .map(|order| order.url().path().to_owned())
+            .collect();
+        (urls, requests.lock().unwrap().clone())
+    }
 
-        let urls: Vec<_> = orders.iter().map(|order| order.url().path()).collect();
+    #[tokio::test]
+    async fn orders_follows_next_links() {
+        let (urls, _) = list_orders(None).await;
+        assert_eq!(urls, ["/order/1", "/order/2", "/order/3", "/order/4"]);
+    }
+
+    #[tokio::test]
+    async fn orders_stops_requesting_at_the_limit() {
+        let (urls, requests) = list_orders(Some(1)).await;
+        assert_eq!(urls, ["/order/1"]);
+        assert_eq!(requests, ["/orders", "/order/1"]);
+
+        let (urls, requests) = list_orders(Some(2)).await;
         assert_eq!(urls, ["/order/1", "/order/2"]);
+        assert_eq!(requests, ["/orders", "/order/1", "/order/2"]);
+
+        let (urls, requests) = list_orders(Some(3)).await;
+        assert_eq!(urls, ["/order/1", "/order/2", "/order/3"]);
+        assert_eq!(
+            requests,
+            ["/orders", "/order/1", "/order/2", "/orders/2", "/order/3"]
+        );
+    }
+
+    #[tokio::test]
+    async fn zero_limit_skips_the_order_list() {
+        let (urls, requests) = list_orders(Some(0)).await;
+        assert!(urls.is_empty());
+        assert!(requests.is_empty());
     }
 }
