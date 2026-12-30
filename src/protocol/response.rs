@@ -12,7 +12,7 @@
 use std::fmt::Write;
 
 use chrono::{DateTime, Utc};
-use reqwest::header::HeaderMap;
+use http::header::HeaderMap;
 use serde::de::DeserializeOwned;
 
 use super::AcmeError;
@@ -47,8 +47,8 @@ where
 #[derive(Debug, Clone)]
 pub struct Response<T> {
     url: Url,
-    status: reqwest::StatusCode,
-    headers: reqwest::header::HeaderMap,
+    status: http::StatusCode,
+    headers: http::header::HeaderMap,
     payload: T,
 }
 
@@ -62,7 +62,7 @@ where
         let url = response.url().clone().into();
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response.bytes().await?;
+        let body = response.bytes().await.map_err(AcmeError::http)?;
         let payload: T = T::decode(&body)?;
 
         Ok(Response {
@@ -75,8 +75,8 @@ where
 }
 
 impl<T> Response<T> {
-    /// Response [`reqwest::StatusCode`]
-    pub fn status(&self) -> reqwest::StatusCode {
+    /// Response [`http::StatusCode`]
+    pub fn status(&self) -> http::StatusCode {
         self.status
     }
 
@@ -93,7 +93,7 @@ impl<T> Response<T> {
     /// The seconds to wait for a retry, from now.
     pub fn retry_after(&self) -> Option<std::time::Duration> {
         self.headers()
-            .get(reqwest::header::RETRY_AFTER)
+            .get(http::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| {
                 if v.contains("GMT") {
@@ -121,7 +121,7 @@ impl<T> Response<T> {
     /// [`AcmeError::InvalidHeader`] error when it is present but not valid.
     pub fn location(&self) -> Result<Option<Url>, AcmeError> {
         self.headers
-            .get(reqwest::header::LOCATION)
+            .get(http::header::LOCATION)
             .map(|value| {
                 let text = value
                     .to_str()
@@ -138,7 +138,7 @@ impl<T> Response<T> {
     /// [`AcmeError::InvalidHeader`] error when it is present but not valid.
     pub fn content_type(&self) -> Result<Option<mime::Mime>, AcmeError> {
         self.headers
-            .get(reqwest::header::CONTENT_TYPE)
+            .get(http::header::CONTENT_TYPE)
             .map(|value| {
                 let text = value
                     .to_str()
@@ -163,12 +163,12 @@ impl<T> Response<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqwest::header::{CONTENT_TYPE, HeaderValue, LOCATION};
+    use http::header::{CONTENT_TYPE, HeaderValue, LOCATION};
 
     fn response_with(headers: HeaderMap) -> Response<()> {
         Response {
             url: "https://example.com/".parse::<Url>().unwrap(),
-            status: reqwest::StatusCode::OK,
+            status: http::StatusCode::OK,
             headers,
             payload: (),
         }

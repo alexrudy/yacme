@@ -1,6 +1,6 @@
 //! Pagination of ACME list resources.
 
-use reqwest::header::{HeaderMap, LINK};
+use http::header::{HeaderMap, LINK};
 
 use crate::protocol::Url;
 

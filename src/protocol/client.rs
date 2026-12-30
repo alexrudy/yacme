@@ -1,14 +1,13 @@
 //! Client for sending HTTP requests to an ACME server
 
-use reqwest::Certificate;
-use reqwest::header::HeaderMap;
+use http::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::errors::AcmeHTTPError;
 
 use super::Request;
 use super::Url;
-use super::errors::{AcmeError, AcmeErrorCode, AcmeErrorDocument};
+use super::errors::{AcmeError, AcmeErrorCode, AcmeErrorDocument, HttpError};
 use super::jose::Nonce;
 use super::request::Key;
 use super::response::{Decode, Response};
@@ -22,6 +21,33 @@ use jaws::fmt::JWTFormat;
 use super::request::Encode;
 
 const NONCE_HEADER: &str = "Replay-Nonce";
+
+/// A root certificate to trust when connecting to an ACME provider.
+///
+/// The certificate might not be checked until the client is built, so a
+/// malformed certificate can also cause an error there.
+#[derive(Debug, Clone)]
+pub struct RootCertificate(reqwest::Certificate);
+
+impl RootCertificate {
+    /// Load a root certificate from PEM.
+    pub fn from_pem(pem: &[u8]) -> Result<Self, HttpError> {
+        reqwest::Certificate::from_pem(pem)
+            .map(Self)
+            .map_err(HttpError::new)
+    }
+
+    /// Load a root certificate from DER.
+    pub fn from_der(der: &[u8]) -> Result<Self, HttpError> {
+        reqwest::Certificate::from_der(der)
+            .map(Self)
+            .map_err(HttpError::new)
+    }
+
+    pub(crate) fn into_inner(self) -> reqwest::Certificate {
+        self.0
+    }
+}
 
 /// Builder struct for an ACME HTTP client.
 #[derive(Debug)]
@@ -60,22 +86,22 @@ impl ClientBuilder {
         self
     }
 
-    /// Add a custom root certificate to the underlying [`reqwest::Client`].
+    /// Add a custom root certificate to the underlying HTTP client.
     ///
     /// This is useful if you are using a self-signed certificate from your ACME
     /// provider for testing, e.g. when using [Pebble](https://github.com/letsencrypt/pebble).
-    pub fn add_root_certificate(mut self, cert: Certificate) -> Self {
-        self.inner = self.inner.add_root_certificate(cert);
+    pub fn add_root_certificate(mut self, cert: RootCertificate) -> Self {
+        self.inner = self.inner.add_root_certificate(cert.into_inner());
         self
     }
 
-    /// Set a timeout on the underlying [`reqwest::Client`].
+    /// Set a timeout on the underlying HTTP client.
     pub fn timeout(mut self, timeout: std::time::Duration) -> Self {
         self.inner = self.inner.timeout(timeout);
         self
     }
 
-    /// Set a connect timeout on the underlying [`reqwest::Client`].
+    /// Set a connect timeout on the underlying HTTP client.
     pub fn connect_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.inner = self.inner.connect_timeout(timeout);
         self
@@ -88,10 +114,10 @@ impl ClientBuilder {
         self
     }
 
-    /// Finalize this and build this client. See [`reqwest::ClientBuilder::build`].
-    pub fn build(self) -> Result<AcmeClient, reqwest::Error> {
+    /// Finalize this and build this client.
+    pub fn build(self) -> Result<AcmeClient, HttpError> {
         Ok(AcmeClient {
-            inner: self.inner.build()?,
+            inner: self.inner.build().map_err(HttpError::new)?,
             nonce: None,
             new_nonce: self.new_nonce,
             configuration: self.configuration,
@@ -161,8 +187,7 @@ impl Default for AcmeClient {
     ///
     /// # Panics
     ///
-    /// Panics if the underlying [`reqwest::Client`] can't be built, like
-    /// [`reqwest::Client::new`].
+    /// Panics if the underlying HTTP client can't be built.
     fn default() -> Self {
         ClientBuilder::new()
             .build()
@@ -189,7 +214,12 @@ impl AcmeClient {
     where
         R: Decode,
     {
-        let response = self.inner.get(url.as_str()).send().await?;
+        let response = self
+            .inner
+            .get(url.as_str())
+            .send()
+            .await
+            .map_err(AcmeError::http)?;
         if !response.status().is_success() {
             return Err(process_error_response(response).await);
         }
@@ -309,7 +339,11 @@ impl AcmeClient {
         let mut nonce = self.get_nonce().await?;
         for retry in 0..=self.configuration.nonce_retries {
             let signed = request.sign(nonce)?;
-            let response = self.inner.execute(signed.into_inner()).await?;
+            let response = self
+                .inner
+                .execute(signed.into_inner())
+                .await
+                .map_err(AcmeError::http)?;
             self.record_nonce(response.headers());
             if response.status().is_success() {
                 return Ok(response);
@@ -342,7 +376,7 @@ async fn process_error_response(response: reqwest::Response) -> AcmeError {
     let body = match response.bytes().await {
         Ok(body) => body,
         Err(error) => {
-            return AcmeError::HttpRequest(error);
+            return AcmeError::http(error);
         }
     };
 
@@ -461,6 +495,63 @@ mod tests {
             );
             assert_eq!(posts.load(Ordering::SeqCst), retries + 1);
         }
+    }
+
+    #[tokio::test]
+    async fn http_errors_can_be_told_apart() {
+        // Accepts connections in the backlog, but never answers them.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = silent.local_addr().unwrap();
+        let url: Url = format!("http://{address}/").parse().unwrap();
+
+        let mut client = AcmeClient::builder()
+            .timeout(std::time::Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let error = client.get::<serde_json::Value>(url).await.unwrap_err();
+        assert!(
+            matches!(&error, AcmeError::HttpRequest(e) if e.is_timeout() && !e.is_connect()),
+            "{error:?}"
+        );
+
+        // Nothing can listen on port 0, so the connection always fails.
+        let url: Url = "http://127.0.0.1:0/".parse().unwrap();
+        let error = AcmeClient::default()
+            .get::<serde_json::Value>(url)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, AcmeError::HttpRequest(e) if e.is_connect() && !e.is_timeout()),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_nonce_request_reports_its_status() {
+        let base = crate::test_server::serve(|_, _| {
+            (
+                vec![("Status", "503 Service Unavailable".to_owned())],
+                String::new(),
+            )
+        })
+        .await;
+
+        let mut client = AcmeClient::default();
+        client.set_new_nonce_url(format!("{base}/new-nonce").parse().unwrap());
+        let url = format!("{base}/account").parse().unwrap();
+
+        let error = client
+            .get_as_post::<_, _, serde_json::Value>(url, crate::key!("ec-p255"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                AcmeError::NonceRequest(e)
+                    if e.status() == Some(http::StatusCode::SERVICE_UNAVAILABLE)
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]

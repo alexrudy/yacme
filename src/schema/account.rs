@@ -231,10 +231,7 @@ impl Contacts {
     }
 
     /// Add an email address (as a mailto: url) for contact.
-    pub fn add_contact_email(
-        &mut self,
-        email: &str,
-    ) -> Result<(), <reqwest::Url as std::str::FromStr>::Err> {
+    pub fn add_contact_email(&mut self, email: &str) -> Result<(), url::ParseError> {
         let url: Url = format!("mailto:{email}").parse()?;
         self.add_contact_url(url);
         Ok(())

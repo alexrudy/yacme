@@ -156,10 +156,7 @@ where
     }
 
     /// Add a contact email address to the account, which will be converted to a mailto: URL.
-    pub fn add_contact_email(
-        mut self,
-        email: &str,
-    ) -> Result<Self, <reqwest::Url as std::str::FromStr>::Err> {
+    pub fn add_contact_email(mut self, email: &str) -> Result<Self, url::ParseError> {
         self.contact.add_contact_email(email)?;
         Ok(self)
     }

@@ -205,7 +205,7 @@ impl<'a, K> Order<'a, K> {
 
         request
             .headers_mut()
-            .insert(reqwest::header::ACCEPT, CONTENT_PEM_CHAIN.parse().unwrap());
+            .insert(http::header::ACCEPT, CONTENT_PEM_CHAIN.parse().unwrap());
         let certificate: Response<CertificateChain> = self.client().execute(request).await?;
 
         Ok(certificate.into_inner())
