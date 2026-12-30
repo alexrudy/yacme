@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.0.1](https://github.com/alexrudy/yacme/compare/v7.0.0...v7.0.1) - 2026-12-30
+
+### Other
+
+- Merge pull request #113 from Beehtrix/fix/yacme-invalid-headers
+- Format malformed-header tests with rustfmt
+- Return AcmeError for malformed response headers
+
 ## [7.0.0](https://github.com/alexrudy/yacme/compare/v6.0.0...v7.0.0) - 2026-12-26
 
 This release fixes a number of places where YACME did not follow RFC 8555, and moves to jaws 3.0.
