@@ -17,7 +17,7 @@ use jaws::crypto::{ecdsa, p256};
 use reqwest::Url;
 use serde::Serialize;
 use yacme::protocol::jose::AccountKeyIdentifier;
-use yacme::protocol::{AcmeClient, Response};
+use yacme::protocol::{AcmeClient, AcmeError, Response};
 use yacme::schema::account::{Contacts, CreateAccount};
 use yacme::schema::authorizations::Authorization;
 use yacme::schema::challenges::{Challenge, ChallengeReadyRequest};
@@ -103,7 +103,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     tracing::trace!("Account: \n{account:#?}");
-    let account_id: AccountKeyIdentifier = account.location().unwrap().into();
+    let account_id: AccountKeyIdentifier = account
+        .location()?
+        .ok_or(AcmeError::MissingData("account id URL"))?
+        .into();
     let account_key = (key.clone(), account_id);
 
     tracing::info!("Requesting order");
@@ -122,7 +125,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .post(directory.new_order.clone(), payload, account_key.clone())
         .await?;
 
-    let order_url = order.location().expect("New order should have a location");
+    let order_url = order
+        .location()?
+        .ok_or(AcmeError::MissingData("order location URL"))?;
     tracing::trace!("Order: \n{order:#?}");
 
     tracing::info!("Completing Authorizations");
