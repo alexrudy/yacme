@@ -68,10 +68,11 @@ impl<'o, K> Authorization<'o, K> {
     ///
     /// Challenge kinds are supplied as a string, and are defined in the ACME spec.
     /// This method supports `http-01` and `dns-01` challenges.
+    /// Returns `None` for unsupported or unavailable challenge kinds.
     pub fn challenge<'c: 'o>(&'c self, kind: &ChallengeKind) -> Option<Challenge<'o, 'c, K>> {
         for chall in &self.data().challenges {
             if chall.kind() == *kind {
-                let url = chall.url().unwrap();
+                let url = chall.url()?;
                 return Some(Challenge::new(self, chall.clone(), url));
             }
         }
@@ -299,6 +300,59 @@ mod tests {
 
     use super::*;
     use crate::test_server;
+
+    #[tokio::test]
+    async fn challenge_lookup_ignores_unsupported_challenge_types() {
+        let base = test_server::serve(|base, request| {
+            let location = |path: &str| vec![("Location", format!("{base}{path}"))];
+            match request.path.as_str() {
+                "/new-account" => (location("/account"), json!({"status": "valid"}).to_string()),
+                "/new-order" => (
+                    location("/order"),
+                    json!({
+                        "status": "pending",
+                        "identifiers": [{"type": "dns", "value": "example.com"}],
+                        "authorizations": [format!("{base}/authz")],
+                        "finalize": format!("{base}/finalize"),
+                    }).to_string(),
+                ),
+                "/authz" => (
+                    vec![],
+                    json!({
+                        "identifier": {"type": "dns", "value": "example.com"},
+                        "status": "pending",
+                        "challenges": [
+                            {"type": "tls-alpn-01", "url": format!("{base}/tls"), "status": "pending", "token": "tls-token"},
+                            {"type": "http-01", "url": format!("{base}/http"), "status": "pending", "token": "http-token"},
+                            {"type": "dns-01", "url": format!("{base}/dns"), "status": "pending", "token": "dns-token"},
+                        ],
+                    }).to_string(),
+                ),
+                _ => (vec![], String::new()),
+            }
+        }).await;
+
+        let provider = test_server::provider(&base).await;
+        let account = provider
+            .account(crate::key!("ec-p255"))
+            .create()
+            .await
+            .unwrap();
+        let order = account.order().dns("example.com").create().await.unwrap();
+        let authorizations = order.authorizations().await.unwrap();
+        let authorization = &authorizations[0];
+        assert_eq!(
+            authorization.data().challenges[0].kind(),
+            ChallengeKind::Unknown
+        );
+        assert!(authorization.challenge(&ChallengeKind::Unknown).is_none());
+        let http = authorization.challenge(&ChallengeKind::Http01).unwrap();
+        assert_eq!(http.url().as_str(), format!("{base}/http"));
+        assert_eq!(http.http01().unwrap().token(), "http-token");
+        let dns = authorization.challenge(&ChallengeKind::Dns01).unwrap();
+        assert_eq!(dns.url().as_str(), format!("{base}/dns"));
+        assert_eq!(dns.dns01().unwrap().token(), "dns-token");
+    }
 
     /// Run [`Challenge::finalize`] for a challenge which is pending when first
     /// read, and has the given statuses when polled.
