@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.0.0](https://github.com/alexrudy/yacme/compare/v7.0.1...v8.0.0) - 2026-12-31
+
+### Other
+
+- Return None for unsupported authorization challenges
+- Upgrade reqwest to 0.13
+- Remove reqwest from the public API
+- Fix ACME problem document parsing and round-trip serialization
+- Stop fetching orders as soon as the requested limit is reached
+
 ## [7.0.1](https://github.com/alexrudy/yacme/compare/v7.0.0...v7.0.1) - 2026-12-30
 
 ### Other
